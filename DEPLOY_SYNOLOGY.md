@@ -81,7 +81,7 @@ check (after a failed deploy, the running image is not the one to keep), and
 skip this on the very first install:
 
 ```bash
-sudo docker tag audioserver_audioserver:latest audioserver_audioserver:previous
+sudo docker tag audioserver-audioserver:latest audioserver-audioserver:previous
 ```
 
 Rebuild and restart, with the commit id from section 2 (`sudo` drops exported
@@ -92,11 +92,12 @@ sudo VCS_REF=e0ba630 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   /usr/local/bin/docker-compose -f /volume1/docker/AudioServer/docker-compose.yml up -d --build
 ```
 
-Names: the Synology `docker-compose` (v1) calls the image
-`audioserver_audioserver` and the container `audioserver_audioserver_1`.
-Docker Compose v2 elsewhere uses dashes (`audioserver-audioserver-1`); the
-commands in this runbook and in `docs/backup-restore.md` mean the same
-container.
+Names: the image is `audioserver-audioserver` and the container
+`audioserver-audioserver-1`, with dashes (Compose v2, seen on the NAS on
+24 December 2026). The older docker-compose v1 used underscores
+(`audioserver_audioserver`, `audioserver_audioserver_1`). When a command says
+"No such container", `sudo docker ps` shows the name to use. Tagging the wrong
+image name gives no error, but then a rollback brings nothing back.
 
 ## 4. Verify
 
@@ -130,7 +131,7 @@ Crash check (an "api error 502" in the browser while the container is
 the setup code changes on every restart, which is the tell-tale sign):
 
 ```bash
-sudo docker logs --since 1h audioserver_audioserver_1 2>&1 | grep -B 40 "Node.js v" | head -80
+sudo docker logs --since 1h audioserver-audioserver-1 2>&1 | grep -B 40 "Node.js v" | head -80
 ```
 
 The 40 lines before `Node.js v22...` are the stack trace of the exception.
@@ -200,10 +201,14 @@ to the image kept in section 3:
 
 ```bash
 cd /volume1/docker/AudioServer
-sudo docker tag audioserver_audioserver:previous audioserver_audioserver:latest
+sudo docker tag audioserver-audioserver:previous audioserver-audioserver:latest
 sudo /usr/local/bin/docker-compose -f docker-compose.yml up -d --no-build
 sh scripts/nas-smoke.sh http://localhost:3001 21
 ```
+
+The deploy of 24 December 2026 (`9565d1b`) kept its previous image under the old
+name. Going back from that one release starts with
+`sudo docker tag audioserver_audioserver:previous audioserver-audioserver:latest`.
 
 `--no-build` matters: without it compose rebuilds from the new source that is
 still on disk. Re-extract the previous archive before the next `--build`.
@@ -245,14 +250,14 @@ With no other admin to reset you in the app, use the container. List the
 user names:
 
 ```bash
-sudo docker exec audioserver_audioserver_1 npm run -s user:password --workspace=server
+sudo docker exec audioserver-audioserver-1 npm run -s user:password --workspace=server
 ```
 
 Set a new password (it is asked twice and not shown while typing; keep the
 `-it`):
 
 ```bash
-sudo docker exec -it audioserver_audioserver_1 npm run -s user:password --workspace=server -- <username>
+sudo docker exec -it audioserver-audioserver-1 npm run -s user:password --workspace=server -- <username>
 ```
 
 It works while the server runs. Every session of that user is signed out;

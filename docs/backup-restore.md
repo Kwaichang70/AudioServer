@@ -34,8 +34,8 @@ the server does, so inside the container they need no arguments.
 Inside the container:
 
 ```bash
-docker exec audioserver npm run db:backup --workspace=server -- /data/backups/before-update.db
-docker exec audioserver npm run db:verify --workspace=server -- /data/backups/before-update.db
+docker exec audioserver-audioserver-1 npm run db:backup --workspace=server -- /data/backups/before-update.db
+docker exec audioserver-audioserver-1 npm run db:verify --workspace=server -- /data/backups/before-update.db
 ```
 
 (`docker compose ps` shows the container name; with the repo compose file it is
@@ -64,18 +64,19 @@ are accepted (and upgraded) by every build.
 
 Synology Task Scheduler (root, daily). Pick an hour at which the NAS is on:
 a NAS that powers off at night never runs a 04:00 task, so use e.g. 12:00.
-The container is called `audioserver_audioserver_1` on the Synology
-(docker-compose v1) and `audioserver-audioserver-1` with Compose v2; use the
-name `docker ps` shows.
+The container is called `audioserver-audioserver-1` (Compose v2). It was
+`audioserver_audioserver_1` under docker-compose v1: a task made back then fails
+with "No such container" until the name in it is changed. `docker ps` shows the
+name in use.
 
 ```bash
 #!/bin/sh
 set -e
 STAMP=$(date +%Y%m%d-%H%M)
-docker exec audioserver_audioserver_1 npm run db:backup --workspace=server -- /data/backups/audioserver-$STAMP.db
-docker exec audioserver_audioserver_1 npm run db:verify --workspace=server -- /data/backups/audioserver-$STAMP.db
+docker exec audioserver-audioserver-1 npm run db:backup --workspace=server -- /data/backups/audioserver-$STAMP.db
+docker exec audioserver-audioserver-1 npm run db:verify --workspace=server -- /data/backups/audioserver-$STAMP.db
 # keep 14 days
-docker exec audioserver_audioserver_1 find /data/backups -name 'audioserver-*.db' -mtime +14 -delete
+docker exec audioserver-audioserver-1 find /data/backups -name 'audioserver-*.db' -mtime +14 -delete
 ```
 
 Copy `/volume1/docker/AudioServer/.env` to the same backup location whenever

@@ -47,9 +47,9 @@ niet. Ze schrijven wel 50.000 kleine bestanden naar `/tmp` in de container;
 controleer eerst de vrije ruimte. Draai elk commando drie keer.
 
 ```bash
-docker exec audioserver_audioserver_1 df -h /tmp
-docker exec audioserver_audioserver_1 npm run bench:search --workspace=server -- tracks=50000
-docker exec audioserver_audioserver_1 npm run bench:scan --workspace=server -- tracks=50000
+docker exec audioserver-audioserver-1 df -h /tmp
+docker exec audioserver-audioserver-1 npm run bench:search --workspace=server -- tracks=50000
+docker exec audioserver-audioserver-1 npm run bench:scan --workspace=server -- tracks=50000
 ```
 
 `bench:scan` meet ook hoe lang een zoekactie duurt terwijl de scan loopt.
