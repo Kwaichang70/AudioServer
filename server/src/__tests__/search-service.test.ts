@@ -6,7 +6,12 @@ import type { SearchResults, Track } from '@audioserver/shared';
 import { closeDatabase, getRawDb, initDatabase } from '../db/index.js';
 import { providers } from '../providers/registry.js';
 import { searchLocal } from '../services/local-search.js';
-import { parseSearchOptions, playabilityFor, unifiedSearch } from '../services/search.js';
+import {
+  parseSearchOptions,
+  playabilityFor,
+  SearchSourcesError,
+  unifiedSearch,
+} from '../services/search.js';
 
 const empty: SearchResults = { artists: [], albums: [], tracks: [], playlists: [] };
 
@@ -110,8 +115,26 @@ describe('unified search', () => {
       quality: 'hires',
       format: 'flac',
     });
-    expect(parseSearchOptions({ sources: '', quality: 'x', format: '../etc' })).toEqual({});
+    expect(parseSearchOptions({ quality: 'x', format: '../etc' })).toEqual({});
     expect(parseSearchOptions({ limit: '500', timeoutMs: '100' })).toEqual({ limit: 50 });
+  });
+
+  it('refuses a source list without a searchable source instead of asking everyone', () => {
+    // Left out is still "every active source", for clients that never send it.
+    expect(parseSearchOptions({}).sources).toBeUndefined();
+    for (const sources of ['', ' , ', 'bogus', 'radio', ['bogus'], { a: 'local' }]) {
+      expect(() => parseSearchOptions({ sources })).toThrow(SearchSourcesError);
+    }
+    expect(parseSearchOptions({ sources: ['local', 'qobuz'] }).sources).toEqual(['local', 'qobuz']);
+  });
+
+  it('asks no other source when only local is chosen', async () => {
+    const outside = [providers.qobuz, providers.tidal, providers.spotify].map((p) => {
+      makeAvailable(p);
+      return vi.spyOn(p, 'search').mockResolvedValue(empty);
+    });
+    await unifiedSearch('blue', parseSearchOptions({ sources: 'local' }));
+    for (const spy of outside) expect(spy).not.toHaveBeenCalled();
   });
 
   it('a slow provider times out and a broken one errors; local results still arrive', async () => {
@@ -165,5 +188,151 @@ describe('unified search', () => {
     expect(blue.alternatives?.map((a) => a.id)).toEqual(['t1', 'qobuz:Blue']);
     // The missing live file is its own result, not merged into the studio take.
     expect(results.tracks.find((t) => t.id === 't4')?.version).toBe('Live');
+  });
+
+  // ─── Quality filter per source, before merging (December plan, 2) ─────
+
+  /** Qobuz answers with `tracks`; with `slow` it answers after the local library. */
+  function qobuzAnswers(tracks: Track[], slow: boolean): void {
+    makeAvailable(providers.qobuz);
+    vi.spyOn(providers.qobuz, 'search').mockImplementation(async () => {
+      if (slow) await new Promise((r) => setTimeout(r, 20));
+      return { ...empty, tracks };
+    });
+    if (slow) return;
+    const local = providers.local.search.bind(providers.local);
+    vi.spyOn(providers.local, 'search').mockImplementation(async (...args) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return local(...args);
+    });
+  }
+
+  describe.each([
+    ['local first', true],
+    ['qobuz first', false],
+  ])('the same recording in two qualities, %s', (_name, slow) => {
+    const both = { sources: ['local', 'qobuz'] as const };
+    const search = (quality?: 'lossless' | 'hires') =>
+      unifiedSearch('blue', { sources: [...both.sources], quality });
+
+    it('no filter: one result, local in front, with the Qobuz id', async () => {
+      qobuzAnswers([qobuzTrack('Blue Moon', { duration: 210 })], slow);
+      const moons = (await search()).tracks.filter((t) => t.title === 'Blue Moon');
+      expect(moons.map((t) => t.id)).toEqual(['t2']);
+      expect(moons[0].alternatives?.map((a) => a.id)).toEqual(['t2', 'qobuz:Blue Moon']);
+    });
+
+    it('lossless: a local mp3 does not hide the Qobuz version', async () => {
+      qobuzAnswers([qobuzTrack('Blue Moon', { duration: 210 })], slow);
+      const moons = (await search('lossless')).tracks.filter((t) => t.title === 'Blue Moon');
+      expect(moons.map((t) => t.id)).toEqual(['qobuz:Blue Moon']);
+      // The mp3 does not match the filter, so it is not offered as another version.
+      expect(moons[0].alternatives?.map((a) => a.id)).toEqual(['qobuz:Blue Moon']);
+    });
+
+    it('hi-res: a local 16/44.1 FLAC does not hide Qobuz 24/96', async () => {
+      qobuzAnswers([qobuzTrack('Blue', { duration: 200, sampleRate: 96_000, bitDepth: 24 })], slow);
+      const { tracks } = await search('hires');
+      expect(tracks.map((t) => t.id).sort()).toEqual(['qobuz:Blue', 't3']);
+      expect(tracks.find((t) => t.id === 'qobuz:Blue')).toMatchObject({
+        sampleRate: 96_000,
+        bitDepth: 24,
+      });
+    });
+
+    it('hi-res: unknown bit depth and sample rate are not called hi-res', async () => {
+      qobuzAnswers([qobuzTrack('Blue Moon', { duration: 210 })], slow);
+      expect((await search('hires')).tracks.map((t) => t.id)).toEqual(['t3']);
+    });
+
+    it('studio and live stay two results', async () => {
+      qobuzAnswers(
+        [
+          qobuzTrack('Blue Moon', { duration: 210 }),
+          qobuzTrack('Blue Moon', { id: 'qobuz:live', duration: 212, version: 'Live' }),
+        ],
+        slow,
+      );
+      const moons = (await search()).tracks.filter((t) => t.title === 'Blue Moon');
+      expect(moons.map((t) => [t.id, t.version])).toEqual([
+        ['t2', undefined],
+        ['qobuz:live', 'Live'],
+      ]);
+    });
+  });
+
+  // ─── What each version can do (December plan, 3) ──────────────────────
+
+  it('says per alternative what can play it, with its own quality', async () => {
+    // Asking for the status also rewrites `isAvailable`, so ask first.
+    const status = providers.qobuz.getStatus();
+    vi.spyOn(providers.qobuz, 'getStatus').mockReturnValue({ ...status, streamingAvailable: true });
+    makeAvailable(providers.qobuz);
+    vi.spyOn(providers.qobuz, 'search').mockResolvedValue({
+      ...empty,
+      tracks: [qobuzTrack('Blue', { duration: 200, sampleRate: 96_000, bitDepth: 24 })],
+    });
+    makeAvailable(providers.tidal);
+    vi.spyOn(providers.tidal, 'search').mockResolvedValue({
+      ...empty,
+      tracks: [{ ...qobuzTrack('Blue', { duration: 200 }), id: 'tidal:1', source: 'tidal' }],
+    });
+    const { tracks } = await unifiedSearch('blue');
+    const refs = Object.fromEntries(
+      (tracks.find((t) => t.id === 't1')?.alternatives ?? []).map((a) => [a.source, a]),
+    );
+    expect(refs.local).toMatchObject({ format: 'flac', playability: { playable: true } });
+    expect(refs.qobuz).toMatchObject({
+      id: 'qobuz:Blue',
+      sampleRate: 96_000,
+      bitDepth: 24,
+      playability: { playable: true, server: true },
+    });
+    expect(refs.qobuz.format).toBeUndefined();
+    expect(refs.tidal).toMatchObject({ id: 'tidal:1', playability: { playable: false } });
+  });
+
+  it('knows a missing file and a withdrawn title cannot play', async () => {
+    expect(playabilityFor({ source: 'qobuz', availability: 'unavailable' })).toMatchObject({
+      playable: false,
+      reason: 'withdrawn',
+    });
+    makeAvailable(providers.qobuz);
+    vi.spyOn(providers.qobuz, 'search').mockResolvedValue({
+      ...empty,
+      tracks: [qobuzTrack('Blue', { duration: 230, version: 'Live' })],
+    });
+    const { tracks } = await unifiedSearch('blue', { sources: ['local', 'qobuz'] });
+    const live = tracks.find((t) => t.id === 't4');
+    expect(live?.alternatives?.find((a) => a.source === 'local')?.playability).toMatchObject({
+      playable: false,
+      reason: 'missing-file',
+    });
+  });
+
+  it('reports a provider that fails inside its adapter as an error, not as "nothing found"', async () => {
+    for (const provider of [providers.qobuz, providers.spotify, providers.tidal]) {
+      makeAvailable(provider);
+      const auth = provider.auth.isAuthenticated;
+      provider.auth.isAuthenticated = true;
+      vi.spyOn(
+        provider as unknown as { apiRequest: () => Promise<unknown> },
+        'apiRequest',
+      ).mockRejectedValue(new Error('service down'));
+      try {
+        const { sources, tracks } = await unifiedSearch('blue', {
+          sources: ['local', provider.type],
+        });
+        expect(sources?.find((s) => s.source === provider.type)).toMatchObject({
+          status: 'error',
+          error: 'service down',
+        });
+        expect(tracks.map((t) => t.id)).toContain('t1');
+        // Other callers keep the quiet answer they were written for.
+        await expect(provider.search('blue')).resolves.toMatchObject({ tracks: [] });
+      } finally {
+        provider.auth.isAuthenticated = auth;
+      }
+    }
   });
 });

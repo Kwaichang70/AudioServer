@@ -2,63 +2,34 @@ import { useState, useEffect, useRef } from 'react';
 import { isUnplayable, unplayableLabel } from '../utils/availability.js';
 import FavoriteButton from '../components/FavoriteButton.js';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { Playability, ProviderType, SearchSourceStatus, SourceRef } from '@audioserver/shared';
+import type {
+  Playability,
+  ProviderType,
+  SearchResults,
+  SearchSourceStatus,
+  SourceRef,
+  Track,
+} from '@audioserver/shared';
 import { api, type SearchFilters } from '../api/client.js';
 import PlayActions, { toTrackInfo } from '../components/PlayActions.js';
+import LoadError from '../components/LoadError.js';
+import { useToast } from '../components/Toast.js';
 import Chip from '../components/ui/Chip.js';
 import { useAudioContext, type TrackInfo } from '../context/AudioContext.js';
 import { SOURCE_COLORS } from '../constants.js';
+import { formatQuality } from '../utils/format.js';
+import {
+  alternativeTrack,
+  isPlayableSource,
+  notPlayableLabel,
+  whyOutputCannotPlay,
+} from '../utils/source-choice.js';
 
-interface SearchArtist {
-  id: string;
-  name: string;
-  imageUrl?: string;
-  source?: ProviderType;
-  availableOn?: ProviderType[];
-}
-
-interface SearchAlbum {
-  id: string;
-  title: string;
-  artistName: string;
-  coverUrl?: string;
-  source?: ProviderType;
-  availableOn?: ProviderType[];
-}
-
-interface SearchTrack extends TrackInfo {
-  source?: ProviderType;
-  availableOn?: ProviderType[];
-  /** Edition label (Live, Remastered ...), from the source or the title (V07.1). */
-  version?: string;
-  availability?: 'available' | 'missing' | 'streaming' | 'unavailable';
-  /** One entry per source with that source's own item id (V07.1). */
-  alternatives?: SourceRef[];
-  /** What can play it right now (V07.2). */
-  playability?: Playability;
-}
-
-interface SearchPlaylist {
-  id: string;
-  name: string;
-  trackCount?: number;
-  source?: ProviderType;
-  availableOn?: ProviderType[];
-}
-
-interface SearchResults {
-  artists: SearchArtist[];
-  albums: SearchAlbum[];
-  tracks: SearchTrack[];
-  playlists: SearchPlaylist[];
-  sources?: SearchSourceStatus[];
-}
-
-const PLAYABLE_TRACK_SOURCES = new Set<ProviderType>(['local', 'qobuz', 'spotify', 'radio']);
 const ALL_SOURCES: ProviderType[] = ['local', 'qobuz', 'tidal', 'spotify'];
 
 const PLAYABILITY_REASONS: Record<string, string> = {
   'missing-file': 'File not found on disk (see Settings → Local Library)',
+  withdrawn: 'No longer offered by this source',
   'no-full-playback': 'This source cannot be played in full',
 };
 
@@ -110,69 +81,161 @@ function SourceBadges({
   );
 }
 
-function isPlayableTrack(track: SearchTrack): boolean {
-  if (track.playability) return track.playability.playable;
-  return PLAYABLE_TRACK_SOURCES.has(track.source ?? 'local');
+function isPlayableTrack(track: Track): boolean {
+  return isPlayableSource(track.source ?? 'local', track.playability);
 }
 
-/** The same recording at another source: play it with that source's own id. */
-function alternativeTrack(track: SearchTrack, alt: SourceRef): SearchTrack {
-  return {
-    ...track,
-    id: alt.id,
-    albumId: alt.albumId ?? track.albumId,
-    duration: alt.duration ?? track.duration,
-    source: alt.source,
-    playability: undefined,
-  };
+type SearchMode = 'all' | 'local';
+
+/** One search as it was sent, so it can be repeated and compared. */
+interface ExecutedSearch {
+  q: string;
+  mode: SearchMode;
+  sources: ProviderType[];
+  quality: SearchFilters['quality'];
+}
+
+/** Would these two ask the same sources for the same quality? */
+function sameFilters(a: Omit<ExecutedSearch, 'q'>, b: Omit<ExecutedSearch, 'q'>): boolean {
+  if (a.mode !== b.mode || a.quality !== b.quality) return false;
+  // The source chips say nothing about a local search.
+  if (a.mode === 'local') return true;
+  return a.sources.length === b.sources.length && a.sources.every((s) => b.sources.includes(s));
+}
+
+/** Every source that was asked failed: that is an outage, not "nothing found". */
+function allSourcesFailed(results: SearchResults): boolean {
+  const asked = (results.sources ?? []).filter((s) => s.status !== 'unavailable');
+  return asked.length > 0 && asked.every((s) => s.status !== 'ok');
+}
+
+/** The same recording at another source: play it there, or say why not (V07.2). */
+function SourceChoice({
+  track,
+  alt,
+  onPlay,
+}: {
+  track: Track;
+  alt: SourceRef;
+  onPlay: (track: TrackInfo, source: ProviderType) => void;
+}) {
+  const look = `text-[10px] px-1.5 py-0.5 rounded border border-white/10 ${SOURCE_COLORS[alt.source] || 'text-gray-300'}`;
+  if (!isPlayableSource(alt.source, alt.playability)) {
+    return (
+      <span className={`${look} opacity-70`} title={explainPlayability(alt.playability)}>
+        {alt.source} · {notPlayableLabel(alt.source, alt.playability)}
+      </span>
+    );
+  }
+  const viaConnect = alt.playability?.external === true;
+  const quality = formatQuality(alt);
+  return (
+    <button
+      type="button"
+      onClick={() => onPlay(alternativeTrack(track, alt), alt.source)}
+      className={`${look} hover:border-accent`}
+      title={
+        (viaConnect ? `Play with ${alt.source} connect` : `Play from ${alt.source}`) +
+        (quality ? ` (${quality})` : '')
+      }
+    >
+      ▶ {alt.source}
+      {viaConnect ? ' connect' : ''}
+    </button>
+  );
 }
 
 export default function SearchPage() {
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get('q') ?? '');
-  const [results, setResults] = useState<SearchResults | null>(null);
+  /** The results on screen, with the search they belong to. */
+  const [shown, setShown] = useState<{ search: ExecutedSearch; results: SearchResults } | null>(
+    null,
+  );
+  /** The last search when it got no answer, so it can be repeated. */
+  const [failed, setFailed] = useState<{ search: ExecutedSearch; message: string } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [searchMode, setSearchMode] = useState<'all' | 'local'>('all');
+  const [searchMode, setSearchMode] = useState<SearchMode>('all');
   const [sources, setSources] = useState<ProviderType[]>(ALL_SOURCES);
   const [quality, setQuality] = useState<SearchFilters['quality']>(undefined);
-  const { playTrack } = useAudioContext();
+  const { playTrack, selectedDeviceId } = useAudioContext();
+  const { toast } = useToast();
   // Monotonic sequence guards against out-of-order responses: a slow 'all
   // sources' search must not overwrite the results of a newer query.
   const searchSeqRef = useRef(0);
-  const doSearch = async (mode: 'all' | 'local', q: string = query) => {
+  const doSearch = async (mode: SearchMode, q: string = query) => {
     if (!q.trim()) return;
+    // No source chosen means no request. An empty list must never turn into
+    // "every source": the listener may have switched them off on purpose.
+    if (mode === 'all' && sources.length === 0) return;
     const seq = ++searchSeqRef.current;
+    const search: ExecutedSearch = { q, mode, sources, quality };
     setLoading(true);
     try {
-      const filters: SearchFilters = {
-        quality,
-        sources: sources.length === ALL_SOURCES.length ? undefined : sources,
-      };
+      let results: SearchResults;
       if (mode === 'all') {
         // Unified search already includes local + active providers and performs
         // edition-aware deduplication on the server (V07).
-        const res = await api.providerSearch(q, filters);
-        if (seq !== searchSeqRef.current) return;
-        setResults(res.data);
+        const res = await api.providerSearch(q, {
+          quality,
+          sources: sources.length === ALL_SOURCES.length ? undefined : sources,
+        });
+        results = res.data;
       } else {
-        const res = await api.search(q, 20, filters);
-        if (seq !== searchSeqRef.current) return;
-        setResults({ playlists: [], ...res.data });
+        const res = await api.search(q, 20, { quality });
+        results = { playlists: [], ...res.data };
       }
-    } catch {
       if (seq !== searchSeqRef.current) return;
-      setResults(null);
+      setShown({ search, results });
+      setFailed(null);
+    } catch (err) {
+      if (seq !== searchSeqRef.current) return;
+      setShown(null);
+      setFailed({
+        search,
+        message: err instanceof Error && err.message ? err.message : 'The server did not answer',
+      });
     }
-    if (seq === searchSeqRef.current) setLoading(false);
+    setLoading(false);
+  };
+
+  const results = shown?.results ?? null;
+  const noSources = searchMode === 'all' && sources.length === 0;
+  const lastSearch = failed?.search ?? shown?.search;
+  const filtersChanged =
+    !!lastSearch && !sameFilters(lastSearch, { mode: searchMode, sources, quality });
+  /** Search again for what is on screen, with the filters as they are now. */
+  const searchAgain = () => doSearch(searchMode, lastSearch?.q ?? query);
+
+  // Another source for the same recording. The results may be old, so ask
+  // what the chosen output can play before the queue is touched.
+  const playSeqRef = useRef(0);
+  const playNow = (track: TrackInfo) => {
+    playSeqRef.current++;
+    playTrack(track);
+  };
+  const playAlternative = async (track: TrackInfo, source: ProviderType) => {
+    const seq = ++playSeqRef.current;
+    let problem: string | null;
+    try {
+      const { data } = await api.getPlaybackCapabilities();
+      problem = whyOutputCannotPlay(source, selectedDeviceId ?? 'browser', data);
+    } catch {
+      problem = 'the server did not answer';
+    }
+    if (seq !== playSeqRef.current) return;
+    if (problem) toast(`Cannot play from ${source}: ${problem}`, 'error');
+    else playTrack(track);
   };
 
   // Deep-linked search (e.g. from a ListenBrainz recommendation): pick up ?q=
-  // and run it. Re-runs if the param changes while staying on the page.
+  // and run it, in the mode that is highlighted: a listener who chose Local
+  // Only stays local. Re-runs if the param changes while staying on the page.
   useEffect(() => {
     const q = searchParams.get('q') ?? '';
     if (q.trim()) {
       setQuery(q);
-      doSearch('all', q);
+      doSearch(searchMode, q);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -191,7 +254,7 @@ export default function SearchPage() {
         />
         <button
           onClick={() => doSearch(searchMode)}
-          disabled={loading}
+          disabled={loading || noSources}
           className="px-6 py-2 bg-accent rounded hover:bg-accent-hover transition disabled:opacity-50"
         >
           {loading ? '...' : 'Search'}
@@ -261,6 +324,45 @@ export default function SearchPage() {
         ))}
       </div>
 
+      {noSources && (
+        <p role="status" className="text-sm text-amber-300 mb-4" data-testid="no-sources">
+          Choose at least one source to search.
+        </p>
+      )}
+
+      {filtersChanged && !noSources && !loading && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-3 text-sm text-gray-300 mb-4"
+          data-testid="filters-changed"
+        >
+          <span>
+            {failed
+              ? 'The filters changed since this search.'
+              : 'These results are from before you changed the filters.'}
+          </span>
+          <button
+            type="button"
+            onClick={searchAgain}
+            className="px-3 py-1 text-xs rounded bg-accent text-on-accent hover:bg-accent-hover transition"
+          >
+            Apply filters
+          </button>
+        </div>
+      )}
+
+      {failed && !loading && !filtersChanged && !noSources && (
+        <LoadError what="search results" message={failed.message} onRetry={searchAgain} />
+      )}
+
+      {shown?.search.quality &&
+        results?.tracks?.some((t) => t.source === 'qobuz' || t.source === 'tidal') && (
+          <p className="text-xs text-gray-500 mb-4" data-testid="quality-note">
+            For Qobuz and Tidal this is the quality the source offers. What your speaker receives is
+            under Settings → Playback → Audio path.
+          </p>
+        )}
+
       {results?.sources && results.sources.some((s) => s.status !== 'ok') && (
         <p className="text-xs text-amber-300 mb-4" data-testid="search-source-status">
           {results.sources
@@ -271,7 +373,7 @@ export default function SearchPage() {
       )}
 
       {results && (
-        <div className="space-y-8">
+        <div className="space-y-8" aria-busy={loading}>
           {results.artists?.length > 0 && (
             <section>
               <h3 className="text-lg font-semibold mb-3 text-gray-300">
@@ -375,14 +477,14 @@ export default function SearchPage() {
                   // Use index to ensure unique keys across local + spotify results
                   <div
                     key={`${t.id}-${i}`}
-                    className={`w-full flex items-center gap-2 px-3 py-2 rounded hover:bg-surface-light transition ${
+                    className={`w-full flex flex-wrap sm:flex-nowrap items-center gap-2 px-3 py-2 rounded hover:bg-surface-light transition ${
                       isPlayableTrack(t) ? '' : 'opacity-70'
                     }`}
                     title={explainPlayability(t.playability)}
                   >
                     <button
                       type="button"
-                      onClick={() => playTrack(t)}
+                      onClick={() => playNow(t)}
                       disabled={!isPlayableTrack(t)}
                       className="flex-1 min-w-0 text-left flex items-center gap-4 disabled:cursor-not-allowed"
                       aria-label={`Play ${t.title}${t.version ? ` (${t.version})` : ''}`}
@@ -401,39 +503,53 @@ export default function SearchPage() {
                           />
                         )}
                       </div>
-                      <span className="text-sm font-medium flex-1 min-w-0 truncate">
-                        {t.title}
-                        {t.version && (
-                          <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-gray-300">
-                            {t.version}
-                          </span>
-                        )}
-                        {isUnplayable(t) && (
-                          <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 uppercase">
-                            {unplayableLabel(t)}
-                          </span>
-                        )}
+                      {/* On a phone the artist goes under the title; side by side the
+                          title was left with one letter. */}
+                      <span className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:gap-4">
+                        <span className="text-sm font-medium sm:flex-1 min-w-0 truncate">
+                          {t.title}
+                          {t.version && (
+                            <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-gray-300">
+                              {t.version}
+                            </span>
+                          )}
+                          {isUnplayable(t) && (
+                            <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 uppercase">
+                              {unplayableLabel(t)}
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-xs text-gray-500 truncate sm:max-w-[200px]">
+                          {t.artistName} &mdash; {t.albumTitle}
+                        </span>
                       </span>
-                      <span className="text-xs text-gray-500 truncate max-w-[200px]">
-                        {t.artistName} &mdash; {t.albumTitle}
-                      </span>
+                      {formatQuality(t) && (
+                        <span className="hidden lg:inline text-xs text-gray-500 shrink-0">
+                          {formatQuality(t)}
+                        </span>
+                      )}
                       <SourceBadges source={t.source} availableOn={t.availableOn} />
+                      {!isPlayableTrack(t) && !isUnplayable(t) && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-gray-300 shrink-0">
+                          {notPlayableLabel(t.source ?? 'local', t.playability)}
+                        </span>
+                      )}
                     </button>
                     {/* Source choice (V07.2): the same recording elsewhere, played with that source's id */}
                     {t.alternatives && t.alternatives.length > 1 && (
-                      <span className="flex gap-1 shrink-0" data-testid="source-choice">
+                      <span
+                        className="order-last sm:order-none w-full sm:w-auto pl-12 sm:pl-0 flex flex-wrap gap-1 sm:shrink-0"
+                        data-testid="source-choice"
+                      >
                         {t.alternatives
                           .filter((alt) => alt.source !== t.source)
                           .map((alt) => (
-                            <button
+                            <SourceChoice
                               key={alt.source}
-                              type="button"
-                              onClick={() => playTrack(alternativeTrack(t, alt))}
-                              className={`text-[10px] px-1.5 py-0.5 rounded border border-white/10 hover:border-accent ${SOURCE_COLORS[alt.source] || 'text-gray-300'}`}
-                              title={`Play from ${alt.source}`}
-                            >
-                              ▶ {alt.source}
-                            </button>
+                              track={t}
+                              alt={alt}
+                              onPlay={playAlternative}
+                            />
                           ))}
                       </span>
                     )}
@@ -470,9 +586,23 @@ export default function SearchPage() {
           {!results.artists?.length &&
             !results.albums?.length &&
             !results.tracks?.length &&
-            !results.playlists?.length && (
-              <p className="text-gray-500 text-center py-8">No results found for "{query}"</p>
-            )}
+            !results.playlists?.length &&
+            (allSourcesFailed(results) ? (
+              !filtersChanged &&
+              !noSources && (
+                <LoadError
+                  what="search results"
+                  message="None of the chosen sources answered."
+                  onRetry={searchAgain}
+                />
+              )
+            ) : (
+              <p className="text-gray-500 text-center py-8">
+                No results found for "{shown?.search.q}"
+                {results.sources?.some((s) => s.status === 'timeout' || s.status === 'error') &&
+                  ' in the sources that answered'}
+              </p>
+            ))}
         </div>
       )}
     </div>

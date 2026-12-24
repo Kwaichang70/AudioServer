@@ -23,6 +23,10 @@ export interface SourceRef {
   format?: string;
   sampleRate?: number;
   bitDepth?: number;
+  /** Local files: a source whose file is missing cannot be started. */
+  availability?: Track['availability'];
+  /** What can play this version right now; absent from older servers. */
+  playability?: Playability;
 }
 
 /** What can be done with a search result right now (V07.2). */
@@ -35,7 +39,7 @@ export interface Playability {
   server: boolean;
   /** Needs an external player (Spotify Connect). */
   external: boolean;
-  /** Why not, when not playable ('missing-file', 'no-full-playback', 'not-authenticated'). */
+  /** Why not, when not playable ('missing-file', 'withdrawn', 'no-full-playback', 'not-authenticated'). */
   reason?: string;
 }
 
@@ -80,8 +84,8 @@ export interface Track {
   coverUrl?: string;
   /** Edition label ('Live', 'Remastered 2011', 'Radio Edit'), from the source or parsed from the title. */
   version?: string;
-  /** Local files: 'available' | 'missing' (V06). */
-  availability?: 'available' | 'missing';
+  /** Local files: 'available' | 'missing' (V06); library rows of a service: 'unavailable' (R07.2). */
+  availability?: 'available' | 'missing' | 'unavailable';
   source: ProviderType;
   availableOn?: ProviderType[];
   alternatives?: SourceRef[];

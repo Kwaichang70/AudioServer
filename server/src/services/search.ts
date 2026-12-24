@@ -1,5 +1,5 @@
 import type { Playability, ProviderType, SearchResults, Track } from '@audioserver/shared';
-import { providers, SOURCE_PRIORITY } from '../providers/registry.js';
+import { providers } from '../providers/registry.js';
 import { getCapabilities, type PlaybackSource } from './playback-resolver.js';
 
 /**
@@ -18,19 +18,44 @@ export interface UnifiedSearchOptions {
 }
 
 const LOSSLESS_FORMATS = new Set(['flac', 'wav', 'aiff', 'aif', 'alac', 'ape']);
-/** Streaming sources that deliver lossless audio when they can play at all. */
+/**
+ * Streaming sources whose catalogue is lossless. This is what the source
+ * offers, not what a speaker ends up playing: the audio path panel shows that.
+ */
 const LOSSLESS_SOURCES = new Set<ProviderType>(['qobuz', 'tidal']);
+
+/** Sources that can be searched, in the order they are preferred. */
+export const SEARCHABLE_SOURCES: readonly ProviderType[] = ['local', 'qobuz', 'tidal', 'spotify'];
+
+/** The caller named sources, but none that can be searched. */
+export class SearchSourcesError extends Error {
+  readonly code = 'invalid_sources';
+  constructor() {
+    super(`sources must name at least one of: ${SEARCHABLE_SOURCES.join(', ')}`);
+    this.name = 'SearchSourcesError';
+  }
+}
+
+/**
+ * No `sources` at all means every active source. An empty or fully unknown
+ * list is refused: falling back to "all" sent a query the user wanted to keep
+ * local to outside services.
+ */
+function parseSources(value: unknown): ProviderType[] | undefined {
+  if (value === undefined) return undefined;
+  const names = (Array.isArray(value) ? value : [value])
+    .filter((v): v is string => typeof v === 'string')
+    .flatMap((v) => v.split(','))
+    .map((v) => v.trim());
+  const wanted = SEARCHABLE_SOURCES.filter((s) => names.includes(s));
+  if (wanted.length === 0) throw new SearchSourcesError();
+  return wanted;
+}
 
 export function parseSearchOptions(query: Record<string, unknown>): UnifiedSearchOptions {
   const options: UnifiedSearchOptions = {};
-  const sources = typeof query.sources === 'string' ? query.sources : undefined;
-  if (sources) {
-    const wanted = sources
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s): s is ProviderType => (SOURCE_PRIORITY as readonly string[]).includes(s));
-    if (wanted.length > 0) options.sources = wanted;
-  }
+  const sources = parseSources(query.sources);
+  if (sources) options.sources = sources;
   if (query.quality === 'lossless' || query.quality === 'hires') options.quality = query.quality;
   if (typeof query.format === 'string' && /^[a-z0-9]{1,8}$/i.test(query.format)) {
     options.format = query.format.toLowerCase();
@@ -55,6 +80,15 @@ export function playabilityFor(track: Pick<Track, 'source' | 'availability'>): P
       server: false,
       external: false,
       reason: 'missing-file',
+    };
+  }
+  if (track.availability === 'unavailable') {
+    return {
+      playable: false,
+      browser: false,
+      server: false,
+      external: false,
+      reason: 'withdrawn',
     };
   }
   const caps = getCapabilities(toPlaybackSource(track.source));
@@ -96,9 +130,15 @@ export async function unifiedSearch(
   const results = await providers.searchAll(query, options.limit ?? 20, {
     sources: options.sources,
     timeoutMs: options.timeoutMs,
+    acceptTrack: (track) => passesFilters(track, options),
   });
-  const tracks = results.tracks
-    .filter((track) => passesFilters(track, options))
-    .map((track) => ({ ...track, playability: playabilityFor(track) }));
+  const tracks = results.tracks.map((track) => ({
+    ...track,
+    playability: playabilityFor(track),
+    alternatives: track.alternatives?.map((ref) => ({
+      ...ref,
+      playability: playabilityFor(ref),
+    })),
+  }));
   return { ...results, tracks };
 }

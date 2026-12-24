@@ -1,0 +1,154 @@
+{
+  "data": {
+    "artists": [],
+    "albums": [],
+    "tracks": [
+      {
+        "id": "t1",
+        "title": "Blue",
+        "albumId": "al1",
+        "albumTitle": "Album",
+        "artistId": "ar1",
+        "artistName": "Band",
+        "artistNames": "Band",
+        "trackNumber": 1,
+        "discNumber": 1,
+        "duration": 200,
+        "format": "flac",
+        "sampleRate": 44100,
+        "bitDepth": 16,
+        "filePath": "/music/blue.flac",
+        "coverUrl": null,
+        "source": "local",
+        "availability": "available",
+        "availableOn": ["local", "qobuz", "tidal"],
+        "alternatives": [
+          {
+            "source": "local",
+            "id": "t1",
+            "albumId": "al1",
+            "duration": 200,
+            "format": "flac",
+            "sampleRate": 44100,
+            "bitDepth": 16,
+            "availability": "available",
+            "playability": {
+              "playable": true,
+              "browser": true,
+              "server": true,
+              "external": false
+            }
+          },
+          {
+            "source": "qobuz",
+            "id": "qobuz:1",
+            "albumId": "qobuz:al",
+            "duration": 201,
+            "sampleRate": 96000,
+            "bitDepth": 24,
+            "playability": {
+              "playable": true,
+              "browser": true,
+              "server": true,
+              "external": false
+            }
+          },
+          {
+            "source": "tidal",
+            "id": "tidal:1",
+            "albumId": "tidal:al",
+            "duration": 201,
+            "playability": {
+              "playable": false,
+              "browser": false,
+              "server": false,
+              "external": false,
+              "reason": "Tidal is catalog/preview only"
+            }
+          }
+        ],
+        "playability": {
+          "playable": true,
+          "browser": true,
+          "server": true,
+          "external": false
+        }
+      },
+      {
+        "id": "qobuz:2",
+        "title": "Blue",
+        "albumId": "qobuz:al",
+        "albumTitle": "Album",
+        "artistId": "qobuz:ar",
+        "artistName": "Band",
+        "duration": 240,
+        "source": "qobuz",
+        "version": "Live",
+        "availableOn": ["qobuz"],
+        "alternatives": [
+          {
+            "source": "qobuz",
+            "id": "qobuz:2",
+            "albumId": "qobuz:al",
+            "version": "Live",
+            "duration": 240,
+            "playability": {
+              "playable": true,
+              "browser": true,
+              "server": true,
+              "external": false
+            }
+          }
+        ],
+        "playability": {
+          "playable": true,
+          "browser": true,
+          "server": true,
+          "external": false
+        }
+      }
+    ],
+    "playlists": [],
+    "sources": [
+      {
+        "source": "local",
+        "status": "ok",
+        "ms": 1,
+        "counts": {
+          "artists": 0,
+          "albums": 0,
+          "tracks": 1,
+          "playlists": 0
+        }
+      },
+      {
+        "source": "qobuz",
+        "status": "ok",
+        "ms": 1,
+        "counts": {
+          "artists": 0,
+          "albums": 0,
+          "tracks": 2,
+          "playlists": 0
+        }
+      },
+      {
+        "source": "tidal",
+        "status": "ok",
+        "ms": 1,
+        "counts": {
+          "artists": 0,
+          "albums": 0,
+          "tracks": 1,
+          "playlists": 0
+        }
+      },
+      {
+        "source": "spotify",
+        "status": "error",
+        "ms": 1,
+        "error": "service down"
+      }
+    ]
+  }
+}

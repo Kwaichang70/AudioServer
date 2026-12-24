@@ -311,7 +311,9 @@ export interface SearchFilters {
 
 function searchQuery(q: string, options: SearchFilters): string {
   const parts = [`q=${encodeURIComponent(q)}`];
-  if (options.sources?.length) parts.push(`sources=${options.sources.join(',')}`);
+  // An empty list goes out as an empty list, which the server refuses. Left
+  // out it would mean "every source", the opposite of what was chosen.
+  if (options.sources) parts.push(`sources=${options.sources.join(',')}`);
   if (options.quality) parts.push(`quality=${options.quality}`);
   if (options.format) parts.push(`format=${encodeURIComponent(options.format)}`);
   return parts.join('&');
