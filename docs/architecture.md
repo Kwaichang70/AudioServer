@@ -264,16 +264,27 @@ path is only where it lives now (`services/scanner.ts`).
   title suffix such as "(Live)", "[2011 Remaster]", "- Radio Edit") and
   their durations lie within 10 s. The merged result keeps `availableOn`
   (older clients) and `alternatives`: one `{source, id, albumId, version,
-duration, quality}` per source, so a different source is played with its
-  own item id, never by a name lookup.
+duration, quality, playability}` per source, so a different source is
+  played with its own item id, never by a name lookup. Answers are merged in
+  source order, not in order of arrival.
 - `services/search.ts` adds `playability` per track from the same resolver
   that drives playback (`browser`, `server`, `external`, `playable`,
-  `reason`; a missing local file is `missing-file`) and applies the filters
-  (`sources`, `quality=lossless|hires`, `format`). `searchAll` gives every
+  `reason`; a missing local file is `missing-file`), also for every
+  alternative, and applies the filters (`sources`, `quality=lossless|hires`,
+  `format`). The filter judges each candidate **before** merging: a local mp3
+  no longer hides the lossless version at Qobuz. For Qobuz and Tidal
+  "lossless" is what the source offers; what the speaker receives is in the
+  audio path panel. `sources` left out means every source; empty or without a
+  known source is a `400`, never "everything". `searchAll` gives every
   source the same time budget (`SEARCH_PROVIDER_TIMEOUT_MS`); a slow source
   is `timeout`, a broken one `error`, an unconfigured one `unavailable`,
-  reported in `sources[]` next to the results. Local results never wait for
+  reported in `sources[]` next to the results. The adapters swallow their own
+  errors for other callers; the search asks them not to (`throwOnError`),
+  otherwise an outage looked like "nothing found". Local results never wait for
   a streaming source.
+- One example answer, `shared/fixtures/search-response.json`, holds the
+  server, the OpenAPI schema and the search page to the same contract
+  (`search-contract.test.ts` and `.tsx`).
 - `services/local-search.ts` is the ranked local query used by both
   `/api/library/search` and the local provider: exact title, then prefix,
   then contains, then other fields; NOCASE indexes on title, artist and
@@ -301,8 +312,14 @@ with the build id and the exact list of hashed assets of that build.
   `controllerchange` that follows reloads once. Dev serves a network-only
   worker (`client/public/sw.js`).
 - Offline shows an honest banner: speakers driven by the NAS keep playing;
-  nothing here promises offline music. On return to the foreground the
-  socket asks for a fresh snapshot (`playback:sync`) or reconnects, and
+  nothing here promises offline music. When the server is gone but the
+  network is not, a second banner says so and offers "Reconnect now". The
+  socket never stops trying: the wait grows to 10 s and an attempt gives up
+  after 10 s, so the app is back within 30 s of the server, also on a tablet
+  that is never touched. Nothing sent while offline is replayed; the server
+  sends one snapshot per room on connect. A revoked login does stop it. On
+  return to the foreground, or when the network is back, the
+  socket asks for a fresh snapshot (`playback:sync`) or reconnects at once, and
   the auth layer renews a token that has less than a week left
   (`POST /api/auth/refresh`, sliding 30-day sessions).
 - Getting started (Home): library (scan state, unreadable roots), streaming

@@ -4,6 +4,51 @@ A running log of the multi-sprint rework that took AudioServer from "runs on
 my desk" to production-ready on the Synology. Sorted newest first. Tags are
 the kind of change, not semver — there are no releases yet.
 
+## Verbeterplan december (24 december)
+
+- **Zoeken zonder bron doet niets meer stiekem.** Zet je alle bronnen uit, dan
+  vraagt de app er één te kiezen en gaat er geen verzoek uit. De server weigert
+  een lege of onbekende bronnenlijst met een `400` (`invalid_sources`).
+- **Resultaten horen bij de zoekopdracht die ze opleverde.** Wijzig je daarna
+  een filter, dan staat dat erbij, met een knop "Apply filters". "Niets
+  gevonden", "een deel van de bronnen faalde" en "alles faalde" zijn nu drie
+  verschillende meldingen, de laatste twee met een knop om het opnieuw te
+  proberen.
+- **Een storing bij Qobuz of Spotify is nu zichtbaar.** Beide slikten hun
+  fouten in, waardoor een storing eruitzag als "0 resultaten".
+- **Het kwaliteitsfilter werkt vóór het samenvoegen.** Eerst kon een hi-res
+  versie verdwijnen achter een mp3 van een andere bron, afhankelijk van welke
+  bron het eerst antwoordde. Bekende grens: het filter ziet per bron alleen de
+  eerste 20 resultaten.
+- **Een andere bron kiezen speelt ook echt die bron,** met het eigen nummer en
+  formaat. Kan een bron niet spelen, dan staat dat erbij (Tidal: alleen
+  bekijken) en blijft de wachtrij zoals hij was.
+- **Lange lijsten laden door tot het einde.** Albums, artiesten en tracks
+  konden al na de eerste 60 blijven staan tot je op "Load More" drukte.
+- **De app herstelt zelf na een lange storing.** Hij gaf het na een aantal
+  pogingen op; nu blijft hij het proberen (hooguit 10 seconden tussen twee
+  pogingen), laat hij een balk zien met "Reconnect now", en stuurt hij na
+  herstel geen oude opdrachten alsnog. Bij uitloggen of een ingetrokken sessie
+  stopt hij.
+- **Meldingen zijn leesbaar in het lichte thema.** Waarschuwingen stonden in
+  lichtgeel op lichtgrijs. En op een telefoon staat de artiest in de
+  zoekresultaten onder de titel; eerst bleef van de titel één letter over.
+- **Vaste Node-versie:** `.nvmrc` (24) en `engines` (22 tot en met 24).
+- **Zoekantwoord op één plek vastgelegd:** `shared/fixtures/search-response.json`
+  wordt aan de serverkant, in de app en tegen OpenAPI getest.
+- **Gecontroleerd:** server (103 bestanden, 818 tests) en app (71 bestanden, 372
+  tests) groen op Node 22 en Node 24, typecheck, lint, opmaak en build ook. In de draaiende app: lijsten tot het einde
+  (130 artiesten, 130 albums, 260 tracks), zoeken, filteren en afspelen, en een
+  storing van 100 seconden met de pagina open: 0,7 seconde nadat de server
+  klaar was, was de verbinding terug zonder verversen. De herstelproef op een
+  lege installatie slaagde (`docs/backup-restore.md`); metingen staan in
+  `docs/performance.md`.
+- **Niet gedaan, want dat kan alleen bij jou thuis:** alles met de NAS, de
+  speakers, een echte telefoon en gekoppelde diensten. Het invulformulier staat
+  in `docs/praktijktest-2026-12.md`. De keuzes over omzetten voor speakers,
+  `MCP_ACCESS` en de container zonder root wachten daarop; de standaarden zijn
+  niet veranderd.
+
 ## MCP via Tailscale (24 november)
 
 - **Grokbot en Jarvis kunnen AudioServer via Tailscale bedienen.** Er hoeft

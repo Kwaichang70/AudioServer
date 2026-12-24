@@ -165,3 +165,21 @@ back. It runs in CI on every push.
 | Backup + verify + restore, 0.16 MB test database | < 1 s each (Linux container, Node 22)                             |
 | Production image: start to `/api/health/ready`   | 3 s; Docker `healthy` after 4 s; `docker stop` exit 0 (CI run 50) |
 | Restore on the NAS-size database                 | not measured yet; record here at the first NAS restore            |
+
+### Rehearsal on an empty installation (2026-12-24, local containers)
+
+The steps of "Restore on an empty installation", with the built app on Node 22
+in two containers, each with its own data volume. Not the NAS, and a small
+database (0.89 MB: 260 tracks, one playlist of 7, 4 favourites).
+
+| Step                                                   | Result                                                                                                            |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `db:backup` while the server runs, then `db:verify`    | 2 s each; integrity ok, counts as expected                                                                        |
+| `db:restore --yes` on the second, empty installation   | 2 s; its own database kept as `*.pre-restore-*`                                                                   |
+| From the start of the restore to `/api/health/ready`   | 4.5 s                                                                                                             |
+| Read back through the API and compared with the source | Identical: login and role, library counts, playlist with its order, favourites, room name and its volume leveling |
+| Restore from a file that is not there                  | Refused with "Database file not found"; the database in place is untouched                                        |
+
+Not covered: provider tokens (none were connected), play history (empty) and
+the size of the real database. Those belong to the rehearsal on the NAS, see
+`docs/praktijktest-2026-12.md`.
