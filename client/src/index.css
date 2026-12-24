@@ -52,6 +52,11 @@
   --c-green-500: 34 197 94;
   --c-green-900: 20 83 45;
 
+  /* Warnings: notices, banners and source status. */
+  --c-amber-100: 254 243 199;
+  --c-amber-200: 253 230 138;
+  --c-amber-300: 252 211 77;
+
   --c-scrollbar-track: 15 15 35;
   --c-scrollbar-thumb: 51 51 51;
 }
@@ -86,6 +91,11 @@
   --c-green-400: 21 128 61;
   --c-green-500: 34 197 94;
   --c-green-900: 220 252 231;
+
+  /* Dark amber: the pale shades above vanish on a light page (1.4:1). */
+  --c-amber-100: 120 53 15;
+  --c-amber-200: 120 53 15;
+  --c-amber-300: 146 64 14;
 
   --c-scrollbar-track: 226 226 234;
   --c-scrollbar-thumb: 168 168 180;

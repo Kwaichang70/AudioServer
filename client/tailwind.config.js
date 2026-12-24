@@ -46,6 +46,12 @@ export default {
           500: withAlpha('green-500'),
           900: withAlpha('green-900'),
         },
+        /** Only the text shades flip; 400 and up keep Tailwind's own values. */
+        amber: {
+          100: withAlpha('amber-100'),
+          200: withAlpha('amber-200'),
+          300: withAlpha('amber-300'),
+        },
       },
     },
   },
