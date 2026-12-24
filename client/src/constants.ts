@@ -29,7 +29,15 @@ export const PRELOAD_LEAD_SECONDS = 30;
 /** How often the player checks whether it is time to prepare the next track. */
 export const PRELOAD_CHECK_INTERVAL = 5000;
 export const SOCKET_RECONNECT_DELAY = 1000;
-export const SOCKET_RECONNECT_ATTEMPTS = 10;
+/**
+ * The client never stops trying: a tablet on the wall gets no other sign that
+ * a NAS is back after a long restart. The longest wait plus one attempt that
+ * runs into its timeout stays under the 30 seconds we promise.
+ */
+export const SOCKET_RECONNECT_DELAY_MAX = 10_000;
+export const SOCKET_CONNECT_TIMEOUT = 10_000;
+/** A dropped connection that is back within this time is not worth a banner. */
+export const CONNECTION_BANNER_DELAY = 3000;
 
 export const SPOTIFY_CONNECT_RECEIVER_NAME = 'AudioServer';
 

@@ -187,4 +187,33 @@ describe('a tab and its room', () => {
     });
     expect(seenQueues[seenQueues.length - 1]).toBe(before);
   });
+
+  it('believes the server after a lost connection, even with a lower revision', async () => {
+    const tree = () => (
+      <AudioProvider>
+        <Harness />
+      </AudioProvider>
+    );
+    const view = render(tree());
+    await waitFor(() =>
+      expect(screen.getByTestId('queue')).toHaveTextContent('Living One|Living Two'),
+    );
+    const show = async (change: () => void) => {
+      change();
+      await act(async () => view.rerender(tree()));
+    };
+    // Connected: a lower count is old news.
+    await show(() => {
+      mocks.socket.snapshot = snapshotOf('zone-browser', 3, 'browser', ['Old News']);
+    });
+    expect(screen.getByTestId('queue')).toHaveTextContent('Living One|Living Two');
+    await show(() => {
+      mocks.socket.connected = false;
+    });
+    await show(() => {
+      mocks.socket.connected = true;
+      mocks.socket.snapshot = snapshotOf('zone-browser', 4, 'browser', ['After Restart']);
+    });
+    expect(screen.getByTestId('queue')).toHaveTextContent('After Restart');
+  });
 });

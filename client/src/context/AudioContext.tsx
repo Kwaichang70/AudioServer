@@ -117,6 +117,10 @@ interface AudioContextValue {
    * along, this room stops, and this tab then steers the new room.
    */
   moveToZone: (zone: ZoneOverview) => Promise<ZoneTransferResult>;
+  /** Live connection to the server; without it nothing on screen is updated. */
+  connected: boolean;
+  /** Try to get that connection back now. */
+  reconnect: () => void;
 }
 
 const AudioCtx = createContext<AudioContextValue | null>(null);
@@ -435,6 +439,12 @@ export function AudioProvider({ children }: { children: ReactNode }) {
     revisionRef.current = revision;
     return true;
   }, []);
+  // The server may come back with an older count (a crash before it was
+  // saved, a restored backup). What it says after a lost connection is the
+  // truth, so the count from before stops counting.
+  useEffect(() => {
+    if (!socket.connected) revisionZoneRef.current = null;
+  }, [socket.connected]);
 
   /**
    * The queue as state, kept as the same array when nothing in it changed:
@@ -1468,6 +1478,8 @@ export function AudioProvider({ children }: { children: ReactNode }) {
       zoneId,
       refreshZones,
       moveToZone,
+      connected: socket.connected,
+      reconnect: socket.reconnect,
     }),
     [
       currentTrack,
@@ -1514,6 +1526,8 @@ export function AudioProvider({ children }: { children: ReactNode }) {
       zoneId,
       refreshZones,
       moveToZone,
+      socket.connected,
+      socket.reconnect,
     ],
   );
 

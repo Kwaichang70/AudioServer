@@ -8,7 +8,12 @@ import {
   type SetStateAction,
 } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { SOCKET_RECONNECT_ATTEMPTS, SOCKET_RECONNECT_DELAY, STORAGE_KEYS } from '../constants.js';
+import {
+  SOCKET_CONNECT_TIMEOUT,
+  SOCKET_RECONNECT_DELAY,
+  SOCKET_RECONNECT_DELAY_MAX,
+  STORAGE_KEYS,
+} from '../constants.js';
 import { SESSION_LOST_EVENT } from '../context/AuthContext.js';
 import { api, ApiError, getClientId } from '../api/client.js';
 import type {
@@ -90,6 +95,8 @@ interface UseSocketReturn {
   subscribeDevice: (deviceId: string) => void;
   unsubscribeDevice: (deviceId: string) => void;
   requestSync: () => void;
+  /** Try to connect now instead of waiting for the next attempt. */
+  reconnect: () => void;
   /**
    * Only keep playback events of this room (V10). Every zone broadcasts on
    * the same socket; without the filter the kitchen's queue would land in the
@@ -112,6 +119,8 @@ export function useSocket(): UseSocketReturn {
   const [zones, setZones] = useState<ZoneSummary[]>([]);
   const subscribedDeviceRef = useRef<string | null>(null);
   const zoneRef = useRef<string | null>(null);
+  /** The login is gone: no attempt may follow until this hook is mounted again. */
+  const stoppedRef = useRef(false);
 
   /** Events of another room are not ours; one without a zone is (pre-V10 server). */
   const mine = useCallback(
@@ -123,7 +132,28 @@ export function useSocket(): UseSocketReturn {
     [],
   );
 
+  /**
+   * Send only over a live connection. The library keeps what is sent while
+   * offline and delivers it on reconnect, which would replay every room and
+   * speaker chosen in between; `connect` below sends the current choice once.
+   */
+  const emitLive = useCallback((event: keyof ClientToServerEvents, deviceId?: string) => {
+    const socket = socketRef.current;
+    if (!socket?.connected) return;
+    if (event === 'playback:sync') socket.emit(event);
+    else if (deviceId) socket.emit(event, deviceId);
+  }, []);
+
+  const reconnect = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || socket.connected || stoppedRef.current) return;
+    // connect() alone does nothing while the library waits out a delay.
+    socket.disconnect();
+    socket.connect();
+  }, []);
+
   useEffect(() => {
+    stoppedRef.current = false;
     // A function, not a value: every (re)connect sends the token as it is
     // now, so a renewed token is used after a reconnect (B06).
     const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io({
@@ -131,40 +161,75 @@ export function useSocket(): UseSocketReturn {
         cb({ token: localStorage.getItem(STORAGE_KEYS.authToken), clientId: getClientId() }),
       reconnection: true,
       reconnectionDelay: SOCKET_RECONNECT_DELAY,
-      reconnectionAttempts: SOCKET_RECONNECT_ATTEMPTS,
+      reconnectionDelayMax: SOCKET_RECONNECT_DELAY_MAX,
+      reconnectionAttempts: Infinity,
+      timeout: SOCKET_CONNECT_TIMEOUT,
     });
 
     socketRef.current = socket;
 
-    socket.on('connect', () => {
-      setConnected(true);
-      // Re-subscribe to device after reconnect
-      if (subscribedDeviceRef.current) {
-        socket.emit('device:subscribe', subscribedDeviceRef.current);
+    // The library retries a lost network by itself. It does not after the
+    // server refused or closed the connection; those retries are ours, at
+    // once the first time and then with the same growing, bounded delay.
+    let refusals = 0;
+    let retryTimer: number | undefined;
+    const retryRefused = () => {
+      if (stoppedRef.current) return;
+      window.clearTimeout(retryTimer);
+      const attempt = refusals++;
+      if (attempt === 0) {
+        socket.connect();
+        return;
       }
+      retryTimer = window.setTimeout(
+        () => socket.connect(),
+        Math.min(SOCKET_RECONNECT_DELAY * 2 ** (attempt - 1), SOCKET_RECONNECT_DELAY_MAX),
+      );
+    };
+
+    socket.on('connect', () => {
+      refusals = 0;
+      setConnected(true);
+      // Re-subscribe to device after reconnect. The server sends the rooms
+      // and one snapshot per room by itself.
+      const deviceId = subscribedDeviceRef.current;
+      if (deviceId && deviceId !== 'browser') socket.emit('device:subscribe', deviceId);
     });
 
-    socket.on('disconnect', () => setConnected(false));
+    socket.on('disconnect', (reason) => {
+      setConnected(false);
+      if (reason === 'io server disconnect') retryRefused();
+    });
 
     // The server closes sockets whose login session was revoked (logout on
     // another device, admin reset). Tell AuthContext so the UI shows the
     // login screen instead of silently reconnecting forever.
-    const sessionLost = () => window.dispatchEvent(new Event(SESSION_LOST_EVENT));
+    const sessionLost = () => {
+      stoppedRef.current = true;
+      window.clearTimeout(retryTimer);
+      socket.disconnect();
+      window.dispatchEvent(new Event(SESSION_LOST_EVENT));
+    };
     socket.on('session:revoked', sessionLost);
     // A refused handshake may be an old token (renewed meanwhile) or a server
     // that is restarting: ask the server about the login itself before
     // signing out, and try again when it is still valid (B06).
     socket.on('connect_error', (err: Error) => {
-      if (!/authentication/i.test(err.message)) return;
+      if (stoppedRef.current) return;
+      if (!/authentication/i.test(err.message)) {
+        // `active`: the library is already going to try again.
+        if (!socket.active) retryRefused();
+        return;
+      }
       api
         .getMe()
         .then((me) => {
-          if (me.data) socket.connect();
+          if (me.data) retryRefused();
           else sessionLost();
         })
         .catch((e: unknown) => {
           if (e instanceof ApiError && e.isUnauthorized) sessionLost();
-          else window.setTimeout(() => socket.connect(), SOCKET_RECONNECT_DELAY);
+          else retryRefused();
         });
     });
 
@@ -179,55 +244,69 @@ export function useSocket(): UseSocketReturn {
     socket.on('library:scan-progress', setScanProgress);
 
     return () => {
+      stoppedRef.current = true;
+      window.clearTimeout(retryTimer);
       socket.disconnect();
     };
     // `mine` is stable (useCallback with no dependencies); the socket is set
     // up once for the life of the provider.
   }, [mine]);
 
-  const subscribeDevice = useCallback((deviceId: string) => {
-    // Unsubscribe from previous device
-    if (subscribedDeviceRef.current && subscribedDeviceRef.current !== deviceId) {
-      socketRef.current?.emit('device:unsubscribe', subscribedDeviceRef.current);
-    }
-    subscribedDeviceRef.current = deviceId;
-    if (deviceId !== 'browser') {
-      socketRef.current?.emit('device:subscribe', deviceId);
-    }
-  }, []);
+  const subscribeDevice = useCallback(
+    (deviceId: string) => {
+      // Unsubscribe from previous device
+      if (subscribedDeviceRef.current && subscribedDeviceRef.current !== deviceId) {
+        emitLive('device:unsubscribe', subscribedDeviceRef.current);
+      }
+      subscribedDeviceRef.current = deviceId;
+      if (deviceId !== 'browser') {
+        emitLive('device:subscribe', deviceId);
+      }
+    },
+    [emitLive],
+  );
 
-  const unsubscribeDevice = useCallback((deviceId: string) => {
-    socketRef.current?.emit('device:unsubscribe', deviceId);
-    if (subscribedDeviceRef.current === deviceId) {
-      subscribedDeviceRef.current = null;
-    }
-  }, []);
+  const unsubscribeDevice = useCallback(
+    (deviceId: string) => {
+      emitLive('device:unsubscribe', deviceId);
+      if (subscribedDeviceRef.current === deviceId) {
+        subscribedDeviceRef.current = null;
+      }
+    },
+    [emitLive],
+  );
 
-  const requestSync = useCallback(() => {
-    socketRef.current?.emit('playback:sync');
-  }, []);
+  const requestSync = useCallback(() => emitLive('playback:sync'), [emitLive]);
 
-  const setZoneFilter = useCallback((zoneId: string | null) => {
-    if (zoneRef.current === zoneId) return;
-    zoneRef.current = zoneId;
-    // The room changed: ask for its snapshot instead of showing the old one.
-    socketRef.current?.emit('playback:sync');
-  }, []);
+  const setZoneFilter = useCallback(
+    (zoneId: string | null) => {
+      if (zoneRef.current === zoneId) return;
+      zoneRef.current = zoneId;
+      // The room changed: ask for its snapshot instead of showing the old one.
+      emitLive('playback:sync');
+    },
+    [emitLive],
+  );
 
   // Foreground again (V08.4): the phone may have missed every event while
   // asleep. Ask for a fresh snapshot instead of trusting stale state; a
-  // socket that dropped meanwhile reconnects on its own and gets one too.
+  // socket that dropped meanwhile reconnects at once and gets one too. The
+  // same when the network is back while the app stayed in view (a tablet).
   useEffect(() => {
+    const wake = () => {
+      if (socketRef.current?.connected) emitLive('playback:sync');
+      else reconnect();
+    };
     const onVisible = () => {
-      if (document.visibilityState !== 'visible') return;
-      const s = socketRef.current;
-      if (!s) return;
-      if (s.connected) s.emit('playback:sync');
-      else s.connect();
+      if (document.visibilityState === 'visible') wake();
     };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, []);
+    window.addEventListener('online', wake);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', wake);
+    };
+  }, [emitLive, reconnect]);
 
   return useMemo(
     () => ({
@@ -244,6 +323,7 @@ export function useSocket(): UseSocketReturn {
       subscribeDevice,
       unsubscribeDevice,
       requestSync,
+      reconnect,
       setZoneFilter,
     }),
     [
@@ -260,6 +340,7 @@ export function useSocket(): UseSocketReturn {
       subscribeDevice,
       unsubscribeDevice,
       requestSync,
+      reconnect,
       setZoneFilter,
     ],
   );
