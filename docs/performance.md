@@ -48,9 +48,46 @@ Ranked search, filtered album/track pages and facet counts on a 50 000-track
 library, against a p95 target of 300 ms (V07.3, R05.1). Run it on the NAS
 before deciding on FTS5.
 
+Local reference, 24 Dec 2026: Node 22 container on a Windows development PC that
+was also running other work, so not the NAS and not a quiet machine. p95 in ms,
+100 rounds per search class and 25 per Focus class, 50 000 tracks:
+
+| Slowest class of its kind                | Run 1 | Run 2 | Run 3 |
+| ---------------------------------------- | ----- | ----- | ----- |
+| Search ("contains" in run 1–3)           | 55    | 54    | 28    |
+| Focus ("unplayed + plays", "sort plays") | 218   | 85    | 108   |
+
+All under 300 ms here. This gives no reason for FTS5, but the decision waits
+for the same command on the NAS.
+
+### Searching while a scan runs
+
+`bench:scan` also searches four times a second during the first scan and for ten
+seconds afterwards. The time counts from the moment the search was due, so
+waiting for the scanner is included. Same machine, same day, in ms:
+
+| Files  | During the scan: p50 / p95 / max | At rest: p50 / p95 / max |
+| ------ | -------------------------------- | ------------------------ |
+| 20 000 | 6.8 / 30 / 276                   | 9.5 / 15 / 16            |
+| 5 000  | 2.6 / 42 / 141                   | 3.4 / 7 / 16             |
+| 5 000  | 3.3 / 63 / 287                   | 3.7 / 7 / 7              |
+| 5 000  | 1.9 / 17 / 83                    | 3.0 / 6 / 7              |
+
+The library grows from empty during the scan, so p50 there is not comparable
+with "at rest"; p95 and max show the waiting. This is `searchLocal` in the
+scanner's own process, without HTTP or a browser. 50 000 files with searches
+was not run here; that belongs on the NAS.
+
+The scan itself did 110–159 files/s here with the searches, and 75 and 158 in
+two runs without them, against 417 in the November container. Runs of the
+same code differed by a factor of two, so these say something about the
+machine, not about the scanner. The time per 1000 files stayed flat at 20 000
+(7.1 → 6.8 s).
+
 ## Lists in the browser
 
-Not changed. Album, artist and track pages load 50 items per page from the
-server and add pages as you scroll, so the first render is bounded. The
+Album and artist pages load 60 items per page from the server, tracks 100, and
+they add pages as you scroll until the end (since December without a stop after
+the first page), so the first render is bounded. The
 plan's rule is to add virtualisation only after measuring a slowdown on a
 real phone with a long scrolled list; that measurement has not been done.

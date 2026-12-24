@@ -14,6 +14,11 @@
  * files over the course of the first scan, so a cost that grows with the
  * library (a lookup without an index) shows up as a rising line rather than
  * hiding in the average.
+ *
+ * It also searches the library four times a second during the first scan and
+ * again afterwards, at rest. The time counts from the moment the search was
+ * due, so waiting for the scanner to give way is part of it — that is what a
+ * listener notices.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,6 +35,8 @@ const args = Object.fromEntries(
 );
 const TRACKS = Number(args.tracks ?? 50_000);
 const PER_ALBUM = Number(args.perAlbum ?? 10);
+const SEARCH_EVERY_MS = 250;
+const REST_SAMPLE_MS = 10_000;
 
 const ARTISTS = ['Miles Davis', 'Björk', 'Radiohead', 'Nina Simone', 'Kraftwerk', 'Sigur Rós'];
 const WORDS = ['Blue', 'Night', 'River', 'Stone', 'Heart', 'Light', 'Dream', 'Rain'];
@@ -117,6 +124,7 @@ async function main(): Promise<void> {
 
     const { initDatabase, closeDatabase, getRawDb } = await import('../db/index.js');
     const { scanLibrary, getScanStatus } = await import('../services/scanner.js');
+    const { searchLocal } = await import('../services/local-search.js');
     initDatabase(join(work, 'bench.db'));
 
     // Time per 1000 processed files during the first scan.
@@ -133,11 +141,39 @@ async function main(): Promise<void> {
       }
     }, 20);
 
+    /** Searches every SEARCH_EVERY_MS until stopped; resolves to the waits in ms. */
+    const searchAlong = () => {
+      const waits: number[] = [];
+      let round = 0;
+      let running = true;
+      const done = (async () => {
+        let due = performance.now() + SEARCH_EVERY_MS;
+        while (running) {
+          await new Promise((r) => setTimeout(r, Math.max(0, due - performance.now())));
+          searchLocal(WORDS[round++ % WORDS.length], { limit: 20 });
+          const now = performance.now();
+          waits.push(now - due);
+          due = Math.max(due + SEARCH_EVERY_MS, now);
+        }
+        return waits;
+      })();
+      return () => {
+        running = false;
+        return done;
+      };
+    };
+
     t0 = performance.now();
     last = t0;
+    const stopSearching = searchAlong();
     await scanLibrary([root], { trigger: 'manual' });
     const first = performance.now() - t0;
     clearInterval(timer);
+    const duringScan = await stopSearching();
+
+    const stopResting = searchAlong();
+    await new Promise((r) => setTimeout(r, REST_SAMPLE_MS));
+    const atRest = await stopResting();
 
     t0 = performance.now();
     await scanLibrary([root], { trigger: 'manual' });
@@ -148,6 +184,17 @@ async function main(): Promise<void> {
     console.log(`Tracks in database: ${count}`);
     console.log(`First scan: ${(first / 1000).toFixed(1)} s (${rate(first)} files/s)`);
     console.log(`Rescan (unchanged): ${(rescan / 1000).toFixed(1)} s (${rate(rescan)} files/s)`);
+    for (const [name, waits] of [
+      ['during the first scan', duringScan],
+      ['at rest', atRest],
+    ] as const) {
+      const sorted = [...waits].sort((a, b) => a - b);
+      const at = (f: number) =>
+        (sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * f))] ?? 0).toFixed(1);
+      console.log(
+        `Search ${name}: p50 ${at(0.5)} ms, p95 ${at(0.95)} ms, max ${at(1)} ms (${sorted.length} searches)`,
+      );
+    }
     if (marks.length > 1) {
       const fmt = (ms: number) => `${Math.round(ms)} ms`;
       const q = (f: number) => marks[Math.min(marks.length - 1, Math.floor(marks.length * f))];
