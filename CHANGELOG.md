@@ -25,6 +25,12 @@ the kind of change, not semver — there are no releases yet.
   bekijken) en blijft de wachtrij zoals hij was.
 - **Lange lijsten laden door tot het einde.** Albums, artiesten en tracks
   konden al na de eerste 60 blijven staan tot je op "Load More" drukte.
+- **Geen "Too many requests" meer bij gewoon gebruik.** De grens was 100
+  verzoeken per minuut per adres. Nu lange lijsten zelf doorladen, haal je die
+  met scrollen, en apparaten achter hetzelfde adres deelden hem. Een ingelogd
+  apparaat heeft nu een eigen grens van 600 per minuut. Zonder geldige login en
+  voor API-sleutels blijft het 100, en de grens op inlogpogingen is gelijk
+  gebleven. Wie de grens raakt, staat één keer per minuut in het logboek.
 - **De app herstelt zelf na een lange storing.** Hij gaf het na een aantal
   pogingen op; nu blijft hij het proberen (hooguit 10 seconden tussen twee
   pogingen), laat hij een balk zien met "Reconnect now", en stuurt hij na

@@ -1,14 +1,20 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
-import type { Express } from 'express';
+import express, { type Express } from 'express';
 import { createTestApp, seedUser, TEST_PASSWORD, type TestUser } from './helpers/testApp.js';
 import { getRawDb } from '../db/index.js';
 import { config } from '../config.js';
 import { radioProvider } from '../providers/radio.js';
 import { TidalProvider } from '../providers/tidal.js';
-import { skipsGlobalLimit } from '../middleware/rateLimiter.js';
-import { signSystemStreamToken, getPrincipalFromToken } from '../middleware/auth.js';
+import {
+  ANONYMOUS_LIMIT,
+  API_KEY_LIMIT,
+  globalLimiter,
+  SESSION_LIMIT,
+  skipsGlobalLimit,
+} from '../middleware/rateLimiter.js';
+import { attachUser, signSystemStreamToken, getPrincipalFromToken } from '../middleware/auth.js';
 import { scrobbler } from '../services/scrobbler.js';
 import { topArtists } from '../services/listenbrainz.js';
 import { isSealed, loadTokens, saveTokens } from '../services/tokenstore.js';
@@ -122,6 +128,33 @@ describe('the global rate limit (S04)', () => {
     expect(skipsGlobalLimit('/api/library/covers/fetch')).toBe(false);
     expect(skipsGlobalLimit('/api/providers/spotify/images/x')).toBe(false);
   });
+
+  it('counts a signed-in device by itself, and strangers per address', async () => {
+    const limited = express();
+    limited.use(attachUser, globalLimiter);
+    limited.get('/x', (_req, res) => res.sendStatus(204));
+    // One address for everyone, as behind a tunnel or a proxy.
+    const get = (headers: Record<string, string> = {}) => request(limited).get('/x').set(headers);
+    const times = async (n: number, headers?: Record<string, string>) => {
+      const seen = new Set<number>();
+      for (let i = 0; i < n; i += 1) seen.add((await get(headers)).status);
+      return [...seen];
+    };
+    const session = { authorization: `Bearer ${admin.token}` };
+    const other = { authorization: `Bearer ${member.token}` };
+
+    expect(await times(ANONYMOUS_LIMIT)).toEqual([204]);
+    expect((await get()).status).toBe(429);
+    // A made-up login buys nothing.
+    expect((await get({ authorization: 'Bearer made.up.token' })).status).toBe(429);
+
+    // Signed in at that same, used-up address: scrolling on to the end works…
+    expect(await times(SESSION_LIMIT, session)).toEqual([204]);
+    // …but not without end, and it is nobody else's loss.
+    expect((await get(session)).status).toBe(429);
+    expect((await get(other)).status).toBe(204);
+    expect(API_KEY_LIMIT).toBeLessThan(SESSION_LIMIT);
+  }, 30_000);
 });
 
 describe('scrobble credentials at rest (S05)', () => {

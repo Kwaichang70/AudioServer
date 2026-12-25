@@ -131,9 +131,11 @@ app.use(
   }),
 );
 app.use(jsonBody());
+// Who is asking comes first: the limit is per session, or per address without
+// a login.
+app.use(attachUser);
 app.use(globalLimiter);
 app.use(requestLogger);
-app.use(attachUser);
 app.use(requireAuth);
 
 // Routes
