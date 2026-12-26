@@ -82,7 +82,10 @@ export default function ArtistsPage() {
   );
   useReloadOnQuery(focus.query, reload);
   const filtered = filterCount(focus.params) > 0;
-  const sentinelRef = useAutoLoadMore(loadMore, hasMore);
+  const sentinelRef = useAutoLoadMore(loadMore, {
+    enabled: hasMore && !error,
+    itemCount: artists.length,
+  });
   const { containerRef, onKeyDown } = useGridNavigation<HTMLDivElement>(artists.length);
 
   return (

@@ -70,7 +70,10 @@ export default function AlbumsPage() {
   // Infinite-scroll sentinel: fires loadMore when the bottom of the list is
   // within 400px of the viewport. The "Load More" button below stays as a
   // keyboard/no-JS fallback.
-  const sentinelRef = useAutoLoadMore(loadMore, hasMore);
+  const sentinelRef = useAutoLoadMore(loadMore, {
+    enabled: hasMore && !error,
+    itemCount: albums.length,
+  });
   useReloadOnQuery(focus.query, reload);
   const { containerRef, onKeyDown } = useGridNavigation<HTMLDivElement>(albums.length);
 

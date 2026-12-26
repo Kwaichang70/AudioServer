@@ -41,7 +41,10 @@ export default function TracksPage() {
       PAGE_SIZE,
     );
   useReloadOnQuery(focus.query, reload);
-  const sentinelRef = useAutoLoadMore(loadMore, hasMore);
+  const sentinelRef = useAutoLoadMore(loadMore, {
+    enabled: hasMore && !error,
+    itemCount: items.length,
+  });
   const filtered = filterCount(focus.params) > 0;
 
   // Rows that can play, as the player wants them; a missing file is listed

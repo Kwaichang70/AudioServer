@@ -1,4 +1,8 @@
-import type { AuthenticatedMusicProvider, ProviderAuth } from '@audioserver/shared';
+import type {
+  AuthenticatedMusicProvider,
+  ProviderAuth,
+  ProviderSearchOptions,
+} from '@audioserver/shared';
 import type { Artist, Album, Track, SearchResults, Playlist } from '@audioserver/shared';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -406,9 +410,9 @@ export class TidalProvider implements AuthenticatedMusicProvider {
   // ─── MusicProvider Implementation ────────────────────────────
 
   async getArtists(_page?: number, _pageSize?: number) {
-    // Tidal doesn't have a "list all artists" — return from user's collection
-    if (!this.auth.isAuthenticated) return { items: [] as Artist[], total: 0 };
-    // TODO: GET /v2/my/artists
+    // Not supported: the Tidal collection is not connected (browse and search
+    // only). Nothing in the app calls this; whoever adds a page for it has to
+    // say "not supported" there, because an empty list reads like "no artists".
     return { items: [] as Artist[], total: 0 };
   }
 
@@ -494,7 +498,11 @@ export class TidalProvider implements AuthenticatedMusicProvider {
     }
   }
 
-  async search(query: string, limit = 10): Promise<SearchResults> {
+  async search(
+    query: string,
+    limit = 10,
+    options: ProviderSearchOptions = {},
+  ): Promise<SearchResults> {
     if (!this.auth.isAuthenticated) return { artists: [], albums: [], tracks: [], playlists: [] };
     try {
       // JSON:API format: fetch relationships separately
@@ -510,6 +518,14 @@ export class TidalProvider implements AuthenticatedMusicProvider {
           `/searchResults/${q}/relationships/tracks?include=tracks&page[limit]=${limit}`,
         ),
       ]);
+      // One failed list still leaves the others; three failed lists is an outage.
+      if (
+        artistsRes.status === 'rejected' &&
+        albumsRes.status === 'rejected' &&
+        tracksRes.status === 'rejected'
+      ) {
+        throw tracksRes.reason;
+      }
 
       const [artistData, albumData, trackData] = await Promise.all([
         artistsRes.status === 'fulfilled'
@@ -547,6 +563,7 @@ export class TidalProvider implements AuthenticatedMusicProvider {
       return { artists, albums, tracks, playlists: [] };
     } catch (err) {
       logger.error(`Tidal search failed: ${err instanceof Error ? err.stack : err}`);
+      if (options.throwOnError) throw err;
       return { artists: [], albums: [], tracks: [], playlists: [] };
     }
   }

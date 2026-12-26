@@ -51,7 +51,7 @@ if [ "$code" = 200 ]; then
 else
   fail "/api/health/ready answered $code after ${WAIT}s"
   echo "Not ready; the remaining checks would only repeat that. Logs:"
-  echo "  sudo docker logs --tail=80 audioserver_audioserver_1"
+  echo "  sudo docker logs --tail=80 audioserver-audioserver-1"
   exit 1
 fi
 

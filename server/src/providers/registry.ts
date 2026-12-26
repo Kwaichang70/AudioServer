@@ -115,6 +115,7 @@ interface Dedupable {
   format?: string;
   sampleRate?: number;
   bitDepth?: number;
+  availability?: SourceRef['availability'];
 }
 
 function toSourceRef(item: Dedupable): SourceRef {
@@ -127,6 +128,7 @@ function toSourceRef(item: Dedupable): SourceRef {
     format: item.format,
     sampleRate: item.sampleRate,
     bitDepth: item.bitDepth,
+    ...(item.availability ? { availability: item.availability } : {}),
   };
 }
 
@@ -238,6 +240,12 @@ export interface SearchAllOptions {
   sources?: ProviderType[];
   /** Per-provider time budget; a slow source becomes 'timeout' and the rest is returned. */
   timeoutMs?: number;
+  /**
+   * Which track candidates count, judged per source BEFORE merging. Filtering
+   * the merged result instead let a local mp3 hide the lossless version of
+   * the same recording at a streaming source.
+   */
+  acceptTrack?: (track: Track) => boolean;
 }
 
 export const DEFAULT_SEARCH_TIMEOUT_MS = Number(process.env.SEARCH_PROVIDER_TIMEOUT_MS) || 6000;
@@ -299,19 +307,18 @@ class ProviderRegistry {
     const statuses: SearchSourceStatus[] = [];
     const merged: SearchResults = { artists: [], albums: [], tracks: [], playlists: [] };
 
-    const outcomes = await Promise.all(
-      selected.map(async (p): Promise<void> => {
+    const answers = await Promise.all(
+      selected.map(async (p): Promise<SearchResults | null> => {
         if (!p.isAvailable) {
           statuses.push({ source: p.type, status: 'unavailable', ms: 0 });
-          return;
+          return null;
         }
         const started = Date.now();
         try {
-          const value = await withTimeout(p.search(query, limit), timeoutMs);
-          merged.artists.push(...value.artists);
-          merged.albums.push(...value.albums);
-          merged.tracks.push(...value.tracks);
-          merged.playlists.push(...value.playlists);
+          const value = await withTimeout(
+            p.search(query, limit, { throwOnError: true }),
+            timeoutMs,
+          );
           statuses.push({
             source: p.type,
             status: 'ok',
@@ -323,6 +330,7 @@ class ProviderRegistry {
               playlists: value.playlists.length,
             },
           });
+          return value;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           const timedOut = message.startsWith('timeout after');
@@ -333,10 +341,20 @@ class ProviderRegistry {
             error: message,
           });
           logger.warn(`Search: ${p.name} ${timedOut ? 'timed out' : 'failed'}: ${message}`);
+          return null;
         }
       }),
     );
-    void outcomes;
+    // Merged in source order, not in order of arrival: the same query gives
+    // the same list whichever source happens to answer first.
+    const accept = options.acceptTrack ?? (() => true);
+    for (const answer of answers) {
+      if (!answer) continue;
+      merged.artists.push(...answer.artists);
+      merged.albums.push(...answer.albums);
+      merged.tracks.push(...answer.tracks.filter(accept));
+      merged.playlists.push(...answer.playlists);
+    }
 
     const deduplicated = deduplicateSearchResults(merged);
     deduplicated.sources = statuses.sort((a, b) => sourceRank(a.source) - sourceRank(b.source));

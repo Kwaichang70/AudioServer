@@ -101,6 +101,14 @@ describe('API client', () => {
     );
   });
 
+  it('sends an empty source list as empty, never as "every source"', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ data: {} }) });
+    await api.providerSearch('blue', { sources: [] });
+    expect(mockFetch.mock.lastCall?.[0]).toBe('/api/providers/search?q=blue&sources=');
+    await api.providerSearch('blue');
+    expect(mockFetch.mock.lastCall?.[0]).toBe('/api/providers/search?q=blue');
+  });
+
   it('getStreamUrl returns URL string (not a fetch)', () => {
     const url = api.getStreamUrl('track-123');
     expect(url).toBe('/api/library/tracks/track-123/stream');

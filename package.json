@@ -2,6 +2,9 @@
   "name": "audioserver",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22 <25"
+  },
   "workspaces": [
     "server",
     "client",

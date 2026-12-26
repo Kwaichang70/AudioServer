@@ -3,6 +3,14 @@ import type { Artist, Album, Track, Playlist, SearchResults, ProviderType } from
 // ─── Music Provider Interface ────────────────────────────────────
 // Every music source (local library, Tidal, Spotify, Qobuz) implements this.
 
+export interface ProviderSearchOptions {
+  /**
+   * Reject when the source could not be asked, instead of answering with an
+   * empty result. Without it a broken source looks like "nothing found".
+   */
+  throwOnError?: boolean;
+}
+
 export interface MusicProvider {
   readonly type: ProviderType;
   readonly name: string;
@@ -21,7 +29,7 @@ export interface MusicProvider {
   getArtistAlbums(artistId: string): Promise<Album[]>;
 
   // Search
-  search(query: string, limit?: number): Promise<SearchResults>;
+  search(query: string, limit?: number, options?: ProviderSearchOptions): Promise<SearchResults>;
 
   // Playback
   getStreamUrl(trackId: string): Promise<string | null>;

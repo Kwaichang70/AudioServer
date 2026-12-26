@@ -8,7 +8,7 @@ import { requireAdmin } from '../middleware/auth.js';
 import { beginOAuth, finishOAuth, OAuthStateError } from '../services/oauth-transactions.js';
 import { validate } from '../utils/validate.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { parseSearchOptions, unifiedSearch } from '../services/search.js';
+import { parseSearchOptions, SearchSourcesError, unifiedSearch } from '../services/search.js';
 
 // Provider connections are global for the whole household (one Spotify/Tidal/
 // Qobuz account per server), so connecting, completing OAuth and disconnecting
@@ -74,7 +74,7 @@ function sendProviderError(res: import('express').Response, err: unknown): void 
 
 // ─── Unified search across all active providers ──────────────────
 
-// Query: q, sources=local,qobuz (default all), quality=lossless|hires,
+// Query: q, sources=local,qobuz (left out: all; empty or unknown: 400), quality=lossless|hires,
 // format=flac, limit. Response carries per-source status and, per track,
 // what can play it and where else it exists (V07.2 / V07.4).
 providersRouter.get(
@@ -89,6 +89,10 @@ providersRouter.get(
       const results = await unifiedSearch(q, parseSearchOptions(req.query));
       res.json({ data: results });
     } catch (err) {
+      if (err instanceof SearchSourcesError) {
+        res.status(400).json({ error: err.code, message: err.message });
+        return;
+      }
       sendProviderError(res, err);
     }
   }),

@@ -1,4 +1,8 @@
-import type { AuthenticatedMusicProvider, ProviderAuth } from '@audioserver/shared';
+import type {
+  AuthenticatedMusicProvider,
+  ProviderAuth,
+  ProviderSearchOptions,
+} from '@audioserver/shared';
 import type { Artist, Album, Track, SearchResults, Playlist } from '@audioserver/shared';
 import { logger } from '../logger.js';
 import { saveTokens, loadTokens, deleteTokens } from '../services/tokenstore.js';
@@ -645,7 +649,11 @@ export class SpotifyProvider implements AuthenticatedMusicProvider {
     }
   }
 
-  async search(query: string, limit = 20): Promise<SearchResults> {
+  async search(
+    query: string,
+    limit = 20,
+    options: ProviderSearchOptions = {},
+  ): Promise<SearchResults> {
     if (!this.auth.isAuthenticated) {
       logger.debug('Spotify search skipped: not authenticated');
       return { artists: [], albums: [], tracks: [], playlists: [] };
@@ -676,6 +684,7 @@ export class SpotifyProvider implements AuthenticatedMusicProvider {
       } else {
         logger.error(`Spotify search failed: ${err}`);
       }
+      if (options.throwOnError) throw err;
       return { artists: [], albums: [], tracks: [], playlists: [] };
     }
   }

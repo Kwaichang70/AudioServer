@@ -34,8 +34,8 @@ the server does, so inside the container they need no arguments.
 Inside the container:
 
 ```bash
-docker exec audioserver npm run db:backup --workspace=server -- /data/backups/before-update.db
-docker exec audioserver npm run db:verify --workspace=server -- /data/backups/before-update.db
+docker exec audioserver-audioserver-1 npm run db:backup --workspace=server -- /data/backups/before-update.db
+docker exec audioserver-audioserver-1 npm run db:verify --workspace=server -- /data/backups/before-update.db
 ```
 
 (`docker compose ps` shows the container name; with the repo compose file it is
@@ -64,18 +64,19 @@ are accepted (and upgraded) by every build.
 
 Synology Task Scheduler (root, daily). Pick an hour at which the NAS is on:
 a NAS that powers off at night never runs a 04:00 task, so use e.g. 12:00.
-The container is called `audioserver_audioserver_1` on the Synology
-(docker-compose v1) and `audioserver-audioserver-1` with Compose v2; use the
-name `docker ps` shows.
+The container is called `audioserver-audioserver-1` (Compose v2). It was
+`audioserver_audioserver_1` under docker-compose v1: a task made back then fails
+with "No such container" until the name in it is changed. `docker ps` shows the
+name in use.
 
 ```bash
 #!/bin/sh
 set -e
 STAMP=$(date +%Y%m%d-%H%M)
-docker exec audioserver_audioserver_1 npm run db:backup --workspace=server -- /data/backups/audioserver-$STAMP.db
-docker exec audioserver_audioserver_1 npm run db:verify --workspace=server -- /data/backups/audioserver-$STAMP.db
+docker exec audioserver-audioserver-1 npm run db:backup --workspace=server -- /data/backups/audioserver-$STAMP.db
+docker exec audioserver-audioserver-1 npm run db:verify --workspace=server -- /data/backups/audioserver-$STAMP.db
 # keep 14 days
-docker exec audioserver_audioserver_1 find /data/backups -name 'audioserver-*.db' -mtime +14 -delete
+docker exec audioserver-audioserver-1 find /data/backups -name 'audioserver-*.db' -mtime +14 -delete
 ```
 
 Copy `/volume1/docker/AudioServer/.env` to the same backup location whenever
@@ -165,3 +166,21 @@ back. It runs in CI on every push.
 | Backup + verify + restore, 0.16 MB test database | < 1 s each (Linux container, Node 22)                             |
 | Production image: start to `/api/health/ready`   | 3 s; Docker `healthy` after 4 s; `docker stop` exit 0 (CI run 50) |
 | Restore on the NAS-size database                 | not measured yet; record here at the first NAS restore            |
+
+### Rehearsal on an empty installation (2026-12-24, local containers)
+
+The steps of "Restore on an empty installation", with the built app on Node 22
+in two containers, each with its own data volume. Not the NAS, and a small
+database (0.89 MB: 260 tracks, one playlist of 7, 4 favourites).
+
+| Step                                                   | Result                                                                                                            |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `db:backup` while the server runs, then `db:verify`    | 2 s each; integrity ok, counts as expected                                                                        |
+| `db:restore --yes` on the second, empty installation   | 2 s; its own database kept as `*.pre-restore-*`                                                                   |
+| From the start of the restore to `/api/health/ready`   | 4.5 s                                                                                                             |
+| Read back through the API and compared with the source | Identical: login and role, library counts, playlist with its order, favourites, room name and its volume leveling |
+| Restore from a file that is not there                  | Refused with "Database file not found"; the database in place is untouched                                        |
+
+Not covered: provider tokens (none were connected), play history (empty) and
+the size of the real database. Those belong to the rehearsal on the NAS, see
+`docs/praktijktest-2026-12.md`.

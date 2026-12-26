@@ -1,4 +1,8 @@
-import type { AuthenticatedMusicProvider, ProviderAuth } from '@audioserver/shared';
+import type {
+  AuthenticatedMusicProvider,
+  ProviderAuth,
+  ProviderSearchOptions,
+} from '@audioserver/shared';
 import type { Artist, Album, Track, SearchResults, Playlist } from '@audioserver/shared';
 import { createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -576,7 +580,11 @@ export class QobuzProvider implements AuthenticatedMusicProvider {
     }
   }
 
-  async search(query: string, limit = 10): Promise<SearchResults> {
+  async search(
+    query: string,
+    limit = 10,
+    options: ProviderSearchOptions = {},
+  ): Promise<SearchResults> {
     if (!this.auth.isAuthenticated) return { artists: [], albums: [], tracks: [], playlists: [] };
     try {
       const data = await this.apiRequest<QobuzSearchResponse>('catalog/search', {
@@ -597,6 +605,7 @@ export class QobuzProvider implements AuthenticatedMusicProvider {
       };
     } catch (err) {
       logger.error(`Qobuz search failed: ${err}`);
+      if (options.throwOnError) throw err;
       return { artists: [], albums: [], tracks: [], playlists: [] };
     }
   }

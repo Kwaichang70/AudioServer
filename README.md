@@ -12,6 +12,11 @@ Self-hosted music streamer for a local NAS library, Qobuz full-track playback, s
 
 ## Quick Start
 
+Use Node 24 for development (`.nvmrc`; `nvm use` picks it up). Production runs
+on Node 22 and both are tested. Newer versions do not work yet: the installed
+`better-sqlite3` has no build for Node 26, so more than a hundred server tests
+fail there without anything being wrong with the app.
+
 Install dependencies:
 
 ```bash
@@ -297,6 +302,6 @@ Scanner finds no music:
 
 ## Sprint Status
 
-The current plan is [docs/verbeterplan-2026-11.md](docs/verbeterplan-2026-11.md) (November 2026, phases 7–12, with a log per phase). Finished plans are kept in [docs/history/](docs/history/): the sprint plan V01–V12, the Roon plan R00–R10, the first analysis (phases 0–6) and the audit of sprints 8–20.
+The current plan is [docs/AudioServer-verbeterplan-2026-12.md](docs/AudioServer-verbeterplan-2026-12.md) (December 2026). The one before it is [docs/verbeterplan-2026-11.md](docs/verbeterplan-2026-11.md) (November 2026, phases 7–12, with a log per phase). Finished plans are kept in [docs/history/](docs/history/): the sprint plan V01–V12, the Roon plan R00–R10, the first analysis (phases 0–6) and the audit of sprints 8–20.
 
 Every push runs the CI workflow (`.github/workflows/ci.yml`): clean install, lint, format check, typecheck, tests and build on Node 22 and 24, then the production image is built, started, probed for readiness, its maintenance script is run, and it is stopped gracefully.

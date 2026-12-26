@@ -126,6 +126,104 @@ export const openApiSpec = {
       },
     },
     schemas: {
+      // The search contract. The same example answer (shared/fixtures/
+      // search-response.json) is checked against these schemas, produced by
+      // the server's search and rendered by the app's search page.
+      Playability: {
+        type: 'object',
+        description: 'What can play an item right now',
+        required: ['playable', 'browser', 'server', 'external'],
+        properties: {
+          playable: { type: 'boolean' },
+          browser: { type: 'boolean', description: 'This browser can play it itself' },
+          server: { type: 'boolean', description: 'The server can hand it to a speaker' },
+          external: { type: 'boolean', description: 'Needs an external player (Spotify Connect)' },
+          reason: { type: 'string', description: 'Why not, when it cannot play' },
+        },
+      },
+      SourceRef: {
+        type: 'object',
+        description: 'The same item at one source, with its own id and quality',
+        required: ['source', 'id'],
+        properties: {
+          source: { type: 'string', enum: ['local', 'qobuz', 'tidal', 'spotify', 'radio'] },
+          id: { type: 'string' },
+          albumId: { type: 'string' },
+          version: { type: 'string', description: 'Edition label, such as Live' },
+          duration: { type: 'number', description: 'Seconds' },
+          format: { type: 'string' },
+          sampleRate: { type: 'number', description: 'Hz' },
+          bitDepth: { type: 'number' },
+          availability: { type: 'string', enum: ['available', 'missing', 'unavailable'] },
+          playability: { $ref: '#/components/schemas/Playability' },
+        },
+      },
+      SearchTrack: {
+        type: 'object',
+        required: ['id', 'title', 'albumId', 'albumTitle', 'artistId', 'artistName', 'source'],
+        properties: {
+          id: { type: 'string' },
+          title: { type: 'string' },
+          albumId: { type: 'string' },
+          albumTitle: { type: 'string' },
+          artistId: { type: 'string' },
+          artistName: { type: 'string' },
+          artistNames: { type: ['string', 'null'] },
+          trackNumber: { type: ['number', 'null'] },
+          discNumber: { type: ['number', 'null'] },
+          duration: { type: ['number', 'null'], description: 'Seconds' },
+          format: { type: ['string', 'null'] },
+          sampleRate: { type: ['number', 'null'], description: 'Hz' },
+          bitDepth: { type: ['number', 'null'] },
+          filePath: { type: ['string', 'null'] },
+          coverUrl: { type: ['string', 'null'] },
+          version: { type: 'string' },
+          availability: { type: 'string', enum: ['available', 'missing', 'unavailable'] },
+          source: { type: 'string', enum: ['local', 'qobuz', 'tidal', 'spotify', 'radio'] },
+          availableOn: { type: 'array', items: { type: 'string' } },
+          alternatives: { type: 'array', items: { $ref: '#/components/schemas/SourceRef' } },
+          playability: { $ref: '#/components/schemas/Playability' },
+        },
+      },
+      SearchSourceStatus: {
+        type: 'object',
+        required: ['source', 'status', 'ms'],
+        properties: {
+          source: { type: 'string', enum: ['local', 'qobuz', 'tidal', 'spotify'] },
+          status: { type: 'string', enum: ['ok', 'timeout', 'error', 'unavailable'] },
+          ms: { type: 'number' },
+          error: { type: 'string' },
+          counts: {
+            type: 'object',
+            properties: {
+              artists: { type: 'number' },
+              albums: { type: 'number' },
+              tracks: { type: 'number' },
+              playlists: { type: 'number' },
+            },
+          },
+        },
+      },
+      SearchResponse: {
+        type: 'object',
+        required: ['data'],
+        properties: {
+          data: {
+            type: 'object',
+            required: ['artists', 'albums', 'tracks', 'playlists', 'sources'],
+            properties: {
+              artists: { type: 'array', items: { type: 'object' } },
+              albums: { type: 'array', items: { type: 'object' } },
+              tracks: { type: 'array', items: { $ref: '#/components/schemas/SearchTrack' } },
+              playlists: { type: 'array', items: { type: 'object' } },
+              sources: {
+                type: 'array',
+                items: { $ref: '#/components/schemas/SearchSourceStatus' },
+              },
+            },
+          },
+        },
+      },
       Credentials: {
         type: 'object',
         required: ['username', 'password'],
@@ -685,7 +783,8 @@ export const openApiSpec = {
             name: 'sources',
             in: 'query',
             schema: { type: 'string' },
-            description: 'Comma list: local,qobuz,tidal,spotify',
+            description:
+              'Comma list: local,qobuz,tidal,spotify. Left out: every active source. Empty or without a known source: 400, nothing is searched',
           },
           { name: 'quality', in: 'query', schema: { type: 'string', enum: ['lossless', 'hires'] } },
           {
@@ -699,8 +798,12 @@ export const openApiSpec = {
         responses: {
           200: {
             description:
-              'SearchResults: artists/albums/tracks/playlists with version, availableOn, alternatives[], playability; sources[] with ok|timeout|error|unavailable',
+              'SearchResults: artists/albums/tracks/playlists with version, availableOn, alternatives[] (each with its own id, quality and playability), playability; sources[] with ok|timeout|error|unavailable. Quality filters judge each source separately; for Qobuz and Tidal lossless means what the source offers, not what the speaker receives',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/SearchResponse' } },
+            },
           },
+          400: { description: 'sources names no searchable source' },
         },
       },
     },

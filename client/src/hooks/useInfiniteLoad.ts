@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, type RefCallback } from 'react';
 
 interface PaginatedResponse<T> {
   data: T[];
@@ -14,35 +14,51 @@ interface PaginatedResponse<T> {
  * (where `hooks/` was created root-owned by the docker build) doesn't need
  * a brand-new file written.
  *
- * Bail-out conditions:
- *   - hasMore is false: observer is never attached.
- *   - sentinel unmounts: cleanup disconnects the observer.
- *   - IntersectionObserver missing (old WebViews): no-op, the manual
- *     "Load More" button is still rendered as a fallback.
+ * The ref is a callback, so the observer follows the element: the sentinel
+ * only appears once the first page is in, long after the hook first ran, and
+ * an effect that looked for it at mount never found it.
+ *
+ * An observer reports changes. A sentinel that is still in view after a page
+ * was added (tall screen, short rows) changes nothing, so `itemCount` renews
+ * the observer per page: a new one always reports where the element is now.
+ *
+ * Not observed at all when:
+ *   - `enabled` is false: the list is complete, or the last load failed. A
+ *     server that keeps failing is asked again by the listener, not by us.
+ *   - IntersectionObserver is missing (old WebViews): the manual "Load More"
+ *     button is still rendered as a fallback.
  */
-export function useAutoLoadMore(loadMore: () => void, hasMore: boolean, rootMargin = '400px') {
-  const sentinelRef = useRef<HTMLDivElement>(null);
-  // Mirror loadMore in a ref so the effect doesn't tear down + reattach the
-  // observer on every render.
+export function useAutoLoadMore(
+  loadMore: () => void,
+  {
+    enabled,
+    itemCount,
+    rootMargin = '400px',
+  }: { enabled: boolean; itemCount: number; rootMargin?: string },
+): RefCallback<HTMLDivElement> {
+  // Mirror loadMore in a ref so a new function doesn't tear down + reattach
+  // the observer on every render.
   const loadMoreRef = useRef(loadMore);
   loadMoreRef.current = loadMore;
 
-  useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (!sentinel || !hasMore) return;
-    if (typeof IntersectionObserver === 'undefined') return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) loadMoreRef.current();
-      },
-      { rootMargin },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [hasMore, rootMargin]);
-
-  return sentinelRef;
+  return useCallback(
+    (sentinel: HTMLDivElement | null) => {
+      if (!sentinel || !enabled) return;
+      if (typeof IntersectionObserver === 'undefined') return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) loadMoreRef.current();
+        },
+        { rootMargin },
+      );
+      observer.observe(sentinel);
+      // React runs this when the element goes away or the ref changes.
+      return () => observer.disconnect();
+    },
+    // `itemCount` is not read, it is what renews the observer (see above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [enabled, itemCount, rootMargin],
+  );
 }
 
 export function useInfiniteLoad<T>(
